@@ -12,8 +12,10 @@ const BOT_ADMIN_BUTTONS = [
 function bot(array $cfg,array $update): void {
     $message=$update['message']??[]; $user=$message['from']['id']??0; $chat=$message['chat']??[];
     $str=$message['text']??'';
-    if(!is_int($user)||!in_array($user,$cfg['telegram_users']??[],true)||($chat['type']??'')!=='private'||($chat['id']??0)!==$user||!is_string($str)) return;
+    if(!is_int($user)||($chat['type']??'')!=='private'||($chat['id']??0)!==$user||!is_string($str)) return;
+    $admin=in_array($user,$cfg['telegram_users']??[],true);
     $str=trim($str);
+    if(!$admin) { publicBot($cfg,$update,$user,$str); return; }
     $buttons=array_merge(...BOT_ADMIN_BUTTONS);
     $str=$buttons[$str]??$str;
     if(!str_starts_with($str,'/')) return;
@@ -29,6 +31,48 @@ function bot(array $cfg,array $update): void {
         $msg=botCommand($cfg,$cmd,$args,$actor,$user);
         if($msg!==null) sendText($cfg,$user,$msg);
     } catch(Fault $e) { sendText($cfg,$user,$e->getMessage()); }
+}
+// Anyone who is not in telegram_users can only subscribe to job alerts.
+// They never reach botCommand(), so no approvals, money, files or /stop of NUQTA.
+const PUBLIC_HELP="NUQTA · Freelancer ish e’lonlari\nSayt va Telegram bot bo‘yicha yangi ishlar (sarlavha, budjet, havola) shu yerga keladi.\n/start — obuna bo‘lish\n/stop — obunani bekor qilish\n/help — yordam";
+function publicBot(array $cfg,array $update,int $user,string $str): void {
+    if(!str_starts_with($str,'/')) return;
+    $updateId=$update['update_id']??null; if(!is_int($updateId)) return;
+    $cmd=explode('@',preg_split('/\s+/',$str,2)[0],2)[0];
+    $reply=tx(function() use($updateId,$cmd,$user) {
+        run("DELETE FROM telegram_updates WHERE created<datetime('now','-2 days')");
+        if(run('INSERT OR IGNORE INTO telegram_updates(id) VALUES(?)',[$updateId])->rowCount()!==1) return null;
+        if($cmd==='/start') {
+            $fresh=run('INSERT OR IGNORE INTO subscribers(chat,last) VALUES(?,?)',
+                [$user,(int)one('SELECT coalesce(max(id),0) AS n FROM public_notices')['n']])->rowCount()===1;
+            if($fresh) audit('telegram','subscriber_added');
+            return "Obuna yoqildi. Yangi mos ishlar shu chatga keladi.\n\n".PUBLIC_HELP;
+        }
+        if($cmd==='/stop') {
+            if(run('DELETE FROM subscribers WHERE chat=?',[$user])->rowCount()===1) audit('telegram','subscriber_removed');
+            return 'Obuna bekor qilindi. Qayta yoqish uchun /start.';
+        }
+        return PUBLIC_HELP;
+    });
+    if($reply!==null) sendText($cfg,$user,$reply);
+}
+function notifySubscribers(array $cfg): void {
+    // Stay inside one cron minute: at most ~300 messages or 35 seconds per run.
+    // Anything left is sent on the next run, since each subscriber keeps a pointer.
+    $deadline=microtime(true)+35; $budget=300;
+    run("DELETE FROM public_notices WHERE created<datetime('now','-7 days')");
+    foreach(rows('SELECT chat,last FROM subscribers ORDER BY chat') as $s) {
+        foreach(rows('SELECT id,message FROM public_notices WHERE id>? ORDER BY id LIMIT 10',[(int)$s['last']]) as $n) {
+            if($budget--<=0||microtime(true)>$deadline) return;
+            try { sendText($cfg,(int)$s['chat'],$n['message']); }
+            catch(Fault $e) {
+                // 403: the person blocked the bot or deleted the chat.
+                if(str_contains($e->getMessage(),'HTTP 403')) { run('DELETE FROM subscribers WHERE chat=?',[(int)$s['chat']]); continue 2; }
+                audit('telegram','subscriber_notify_failed',null,$e->getMessage()); return;
+            }
+            run('UPDATE subscribers SET last=? WHERE chat=?',[(int)$n['id'],(int)$s['chat']]);
+        }
+    }
 }
 function botCommand(array $cfg,string $cmd,string $arg,string $actor,int $user): ?string {
     $id=(int)$arg; $help="NUQTA\n/admin — boshqaruv paneli\n/jobs · /projects · /new web | Sarlavha | Tavsif\n/analyze 1 · /status 1 · /response 1 uz · /build 1\n/approve · /approve 1 · /reject 1 · /complete 1\n/request 1 proposal uz · /request 1 github main\n/request 1 contract tafsilot · /request 1 payment tafsilot · /request 1 delivery tafsilot\n/files 1 · /deploy 1\n/income 1000 Izoh · /expenses 500 Izoh · /server · /errors · /stop · /resume";
@@ -109,7 +153,7 @@ function telegramAdminPanel(array $cfg): array {
     $ledger=array_column(rows('SELECT direction,SUM(amount) AS total FROM ledger GROUP BY direction'),'total','direction');
     $state=setting('paused')==='1'?'to‘xtatilgan':(online()?'ishlamoqda':'ishchi jarayon kutilmoqda');
     $provider=($cfg['ai_provider']??'openai')==='gemini'?'Gemini':'OpenAI';
-    $text="NUQTA · Boshqaruv paneli\nTizim: $state\nSun’iy intellekt: $provider\nFaol loyihalar: ".($build['total']-$build['done'])."\nYakunlangan: {$build['done']}\nFaol vazifalar: $running\nKutilayotgan tasdiqlar: $approvals\nDaromad: ".($ledger['income']??0)." so‘m\nXarajat: ".($ledger['expense']??0).' so‘m';
+    $text="NUQTA · Boshqaruv paneli\nTizim: $state\nSun’iy intellekt: $provider\nFaol loyihalar: ".($build['total']-$build['done'])."\nYakunlangan: {$build['done']}\nFaol vazifalar: $running\nKutilayotgan tasdiqlar: $approvals\nObunachilar: ".one('SELECT count(*) AS n FROM subscribers')['n']."\nDaromad: ".($ledger['income']??0)." so‘m\nXarajat: ".($ledger['expense']??0).' so‘m';
     if(!empty($cfg['origin'])) $text.="\n\nVeb panel: {$cfg['origin']}";
     return ['text'=>$text,'link_preview_options'=>['is_disabled'=>true],'reply_markup'=>[
         'keyboard'=>array_map(fn($row)=>array_map(fn($label)=>['text'=>$label],array_keys($row)),BOT_ADMIN_BUTTONS),

@@ -16,7 +16,7 @@ try {
     });
     tick($cfg);
     pollFreelancer($cfg);
-    if(!empty($cfg['telegram_token']) && setting('paused')!=='1') notify($cfg);
+    if(!empty($cfg['telegram_token']) && setting('paused')!=='1') { notify($cfg); notifySubscribers($cfg); }
     settingput('heartbeat',(string)time());
 } catch(Throwable $e) {
     audit('worker','cron_failed',null,$e instanceof Fault ? $e->getMessage() : get_class($e));

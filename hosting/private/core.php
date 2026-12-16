@@ -33,6 +33,15 @@ function db(): PDO {
     if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() < 1) {
         $pdo->exec(file_get_contents(__DIR__.'/schema.sql'));
     }
+    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() < 2) {
+        // v2: public job-alert subscribers of the shared bot. Additive only;
+        // existing tables and rows are untouched.
+        $pdo->exec("CREATE TABLE IF NOT EXISTS subscribers (chat INTEGER PRIMARY KEY, last INTEGER NOT NULL DEFAULT 0,
+            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE IF NOT EXISTS public_notices (id INTEGER PRIMARY KEY, message TEXT NOT NULL,
+            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            PRAGMA user_version=2;");
+    }
     return $pdo;
 }
 function run(string $sql, array $args=[]): PDOStatement {
@@ -64,6 +73,9 @@ function addJob(string $title,string $description,string $kind,string $actor): i
         $id=(int)db()->lastInsertId(); audit($actor,'job_added',$id); notice("Yangi loyiha #$id · $title"); return $id;
     });
 }
+// Job alerts for public subscribers. Only listing data (title, budget, link)
+// goes here, never approvals, money, files or internal project details.
+function publicNotice(string $message): void { run('INSERT INTO public_notices(message) VALUES(?)',[$message]); }
 function notice(string $message,?string $archive=null,?string $digest=null): void {
     run('INSERT INTO notices(message,archive,digest) VALUES(?,?,?)',[$message,$archive,$digest]);
 }

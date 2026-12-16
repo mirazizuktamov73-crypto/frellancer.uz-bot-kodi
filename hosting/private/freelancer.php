@@ -56,6 +56,7 @@ function importFreelancerProjects(array $projects): int {
             $type=$job['kind']==='telegram'?'Telegram bot':'Veb sayt';
             $price=$job['price']!==''?"\nBudjet: {$job['price']}":'';
             notice("Freelancer.com · $type · #$id\n{$job['title']}$price\n{$job['url']}");
+            publicNotice("Yangi ish · Freelancer.com · $type\n{$job['title']}$price\n{$job['url']}");
             if($analysisQueued!==null) notice("Loyiha #$id · $20 dan yuqori USD budjet · tahlil avtomatik navbatga qo‘yildi.");
             audit('freelancer.com','job_imported',$id,$job['source_id']);
             $count++;

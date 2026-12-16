@@ -21,6 +21,10 @@ Cron jurnalida `job_feed_failed` hodisasini yoki `freelancer.last_success` sozla
 
 Telegram’da `/start` faqat bildirishnomalarga obuna qiladi. Favqulodda `/stop` dan keyin tizimni faqat `/resume` qayta yoqadi. Har cron ishga tushishida har bir foydalanuvchiga 20 tagacha xabar yuboriladi. Bir foydalanuvchiga yuborishdagi xato boshqalarini to‘xtatmaydi.
 
+### Ochiq obuna (bitta botdan hamma foydalanadi)
+
+`telegram_users` ro‘yxatida bo‘lmagan har qanday odam botda `/start` bossa, Freelancer.com’dagi yangi mos ishlar (sarlavha, budjet, havola) unga ham yuboriladi. `/stop` obunani bekor qiladi. Bunday obunachilar boshqaruv buyruqlari, tasdiqlar, moliya, ZIP va ichki xabarlarni ko‘rmaydi va ishlata olmaydi. Botni bloklagan obunachi avtomatik o‘chiriladi. Har cron ishga tushishida ko‘pi bilan 300 ta xabar yoki 35 soniya ishlatiladi, qolgani keyingi daqiqada yuboriladi. Obunachilar soni `/admin` panelida ko‘rinadi. Baza avtomatik ravishda 2-versiyaga yangilanadi: faqat yangi `subscribers` va `public_notices` jadvallari qo‘shiladi, mavjud ma’lumotlar o‘zgarmaydi.
+
 Panel va `connections.php` ga bitta IP’dan 15 daqiqada 10 marta noto‘g‘ri parol kiritilsa, kirish 15 daqiqaga bloklanadi.
 
 Freelancer.com’dan yangi import qilingan va USD budjet minimumi $20 dan yuqori bo‘lgan e’lonlar avtomatik tahlil navbatiga qo‘yiladi. Boshqa valyutalarni bot kursga aylantirmaydi. AI tahlili kunlik xarajat limitiga bo‘ysunadi. Taklif yuborish, Freelancer shartnomasini qabul qilish va buildni boshlash uchun operator tasdig‘i saqlanadi; bot budjetning o‘zidan ish yutib olinganini bilolmaydi.
