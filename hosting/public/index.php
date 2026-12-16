@@ -35,9 +35,12 @@ function auth(array $cfg,bool $write): string {
     $user=$_SERVER['PHP_AUTH_USER']??''; $pass=$_SERVER['PHP_AUTH_PW']??'';
     $header=$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'';
     if($user===''&&str_starts_with($header,'Basic ')) [$user,$pass]=array_pad(explode(':',base64_decode(substr($header,6),true)?:'',2),2,'');
+    need(!loginBlocked(),'Juda ko‘p noto‘g‘ri urinish. 15 daqiqadan keyin qayta urining.',429);
     if(!hash_equals($cfg['admin_user']??'admin',$user) || !password_verify($pass,$hash)) {
+        if($user!==''||$pass!=='') loginFailed();
         header('WWW-Authenticate: Basic realm="NUQTA"'); throw new Fault('Kirish talab qilinadi.',401);
     }
+    loginOk();
     if($write) {
         $base=parse_url($cfg['origin']??''); $origin=($base['scheme']??'https').'://'.($base['host']??'').(isset($base['port'])?':'.$base['port']:'');
         need(($_SERVER['HTTP_X_NUQTA']??'')==='1' && (!isset($_SERVER['HTTP_ORIGIN'])||$_SERVER['HTTP_ORIGIN']===$origin),'So‘rov manbasi tasdiqlanmadi.',403);
@@ -60,8 +63,7 @@ function dashboard(int $p,array $cfg): array {
         'daily_limit'=>(int)($cfg['daily_limit']??2000000),'metrics'=>metrics(),'paused'=>setting('paused')==='1',
         'integrations'=>['OpenAI'=>($cfg['ai_provider']??'openai')==='openai'&&!empty($cfg['openai_key']),
             'Gemini'=>($cfg['ai_provider']??'openai')==='gemini'&&!empty($cfg['gemini_key']),'Telegram'=>!empty($cfg['telegram_token'])&&!empty($cfg['telegram_users']),
-            'GitHub'=>!empty($cfg['github_token'])&&!empty($cfg['github_owner']),'Contra'=>!empty($cfg['contra_oauth_access_token']),
-            'Runner'=>!empty($cfg['runner_dispatch_token'])&&!empty($cfg['runner_repo'])&&!empty($cfg['runner_key']),
+            'GitHub'=>!empty($cfg['github_token'])&&!empty($cfg['github_owner']),'Runner'=>!empty($cfg['runner_dispatch_token'])&&!empty($cfg['runner_repo'])&&!empty($cfg['runner_key']),
             'Android'=>($cfg['android_enabled']??false)===true,'Deploy'=>!empty($cfg['deploy_repo'])]
     ];
 }

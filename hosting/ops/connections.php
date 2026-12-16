@@ -12,7 +12,6 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
 
 $private=dirname(__DIR__,3).'/nuqta-private';
 require_once $private.'/telegram.php';
-require_once $private.'/contra.php';
 
 $cfg=config();
 $origin=$cfg['origin']??'';
@@ -24,10 +23,13 @@ $user=$_SERVER['PHP_AUTH_USER']??'';
 $pass=$_SERVER['PHP_AUTH_PW']??'';
 $auth=$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'';
 if($user===''&&str_starts_with($auth,'Basic ')) [$user,$pass]=array_pad(explode(':',base64_decode(substr($auth,6),true)?:'',2),2,'');
+if(loginBlocked()) { http_response_code(429); exit('Juda ko‘p noto‘g‘ri urinish. 15 daqiqadan keyin qayta urining.'); }
 if(!hash_equals($cfg['admin_user']??'admin',$user)||!password_verify($pass,$cfg['admin_password_hash'])) {
+    if($user!==''||$pass!=='') loginFailed();
     header('WWW-Authenticate: Basic realm="NUQTA"');
     http_response_code(401); exit('NUQTA panel logini va parolini kiriting.');
 }
+loginOk();
 unset($pass,$auth);
 function h(string $s): string { return htmlspecialchars($s,ENT_QUOTES,'UTF-8'); }
 function readTelegram(array $cfg,string $method): array {
@@ -47,36 +49,17 @@ function writeConfig(string $directory,array $cfg): void {
 
 $status='';
 $error='';
-if(($_GET['action']??'')==='contra_callback') {
-    try {
-        $status=contraFinishOAuth($_GET,$cfg,$private);
-        header('Location: ./connections.php?contra=connected',true,303); exit;
-    } catch(Fault $e) { $error=$e->getMessage(); $cfg=config(); }
-    catch(Throwable $e) { $error='Contra OAuth ulanishi yakunlanmadi. Qayta urinib ko‘ring.'; $cfg=config(); }
-}
-if(($_GET['contra']??'')==='connected') $status='Contra ulandi. Cron ish lentasini tekshiradi.';
-if(($_GET['contra']??'')==='disconnected') $status='Contra NUQTA’dan uzildi.';
 if($_SERVER['REQUEST_METHOD']==='POST') {
     try {
         need(($_SERVER['HTTP_ORIGIN']??'')===$origin,'So‘rov manbasi tasdiqlanmadi.',403);
         $service=(string)($_POST['service']??'');
         $token=trim((string)($_POST['token']??''));
-        $redirect='';
         $lock=fopen($private.'/setup.lock','c');
         need($lock!==false&&flock($lock,LOCK_EX),'Sozlamalar hozir band.');
         try {
             if(function_exists('opcache_invalidate')) opcache_invalidate($private.'/config.php',true);
             $cfg=config();
-            if($service==='contra_connect') {
-                $redirect=contraStartOAuth($cfg,$private);
-                $status='Contra ruxsat sahifasiga yo‘naltirilmoqda.';
-            } elseif($service==='contra_disconnect') {
-                foreach(['contra_oauth_access_token','contra_oauth_refresh_token','contra_oauth_expires_at',
-                    'contra_oauth_token_endpoint','contra_oauth_resource'] as $key) unset($cfg[$key]);
-                writeConfig($private,$cfg);
-                settingput('contra.oauth.pending',''); settingput('contra.next_poll','0');
-                $status='Contra NUQTA’dan uzildi.';
-            } elseif($service==='telegram') {
+            if($service==='telegram') {
                 need((bool)preg_match('/^\d{6,14}:[A-Za-z0-9_-]{30,100}$/D',$token),'BotFather tokeni formati yaroqsiz.');
                 $updated=$cfg;
                 $updated['telegram_token']=$token;
@@ -129,7 +112,6 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
             if(function_exists('opcache_invalidate')) opcache_invalidate($private.'/config.php',true);
             audit('web:'.$user,'integration_updated',null,$service);
         } finally { fclose($lock); }
-        if($redirect!=='') { header('Location: '.$redirect,true,302); exit; }
     } catch(Fault $e) { $error=$e->getMessage(); }
     catch(Throwable $e) { $error='Ulanish yoki sozlama fayli tekshiruvida xato.'; }
 }
@@ -142,17 +124,6 @@ form,label{display:grid;gap:8px}form{margin:16px 0 26px;gap:10px}input,button{fo
 <body><main><h1>NUQTA integratsiyalari</h1>
 <?php if($status!==''): ?><p class="ok" role="status"><?=h($status)?></p><?php endif; ?>
 <?php if($error!==''): ?><p class="error" role="alert"><?=h($error)?></p><?php endif; ?>
-<h2>Contra</h2>
-<p>Contra OAuth orqali ulanadi. NUQTA ish lentasidagi mos veb-sayt va Telegram bot vazifalarini ko‘rib, sizga xabar beradi.</p>
-<?php if(($last=(int)(setting('contra.last_success')??0))>0): ?><small>Oxirgi tekshiruv: <?=h((new DateTimeImmutable('@'.$last))->setTimezone(new DateTimeZone('Asia/Tashkent'))->format('Y-m-d H:i'))?></small><?php endif; ?>
-<?php if(($feedError=setting('contra.last_error'))): ?><p class="error">Contra ish lentasi xatosi: <?=h($feedError)?></p><?php endif; ?>
-<?php if(!empty($cfg['contra_oauth_access_token'])): ?>
-<p class="ok">Contra akkaunti ulangan.</p>
-<form method="post" action="./connections.php"><input type="hidden" name="service" value="contra_disconnect"><button>Contra’ni uzish</button></form>
-<?php else: ?>
-<form method="post" action="./connections.php"><input type="hidden" name="service" value="contra_connect"><button>Contra akkauntini ulash</button></form>
-<?php endif; ?>
-<small>Bepul akkauntda Contra sizga mos ishlar va oz sonli ochiq e’lonlarni ko‘rsatishi mumkin.</small>
 <?php foreach(['freelancer'=>'Freelancer.com OAuth tokeni','telegram'=>'BotFather’dan yangi Telegram tokeni','github'=>'GitHub Actions uchun fine-grained token','openai'=>'OpenAI API kaliti','gemini'=>'Gemini API kaliti (Free Tier)'] as $service=>$label): ?>
 <form method="post" action="./connections.php">
 <input type="hidden" name="service" value="<?=h($service)?>">
