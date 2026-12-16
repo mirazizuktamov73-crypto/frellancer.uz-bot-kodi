@@ -1,0 +1,16 @@
+[Unit]
+Description=NUQTA SQLite and artifact snapshot
+
+[Service]
+Type=oneshot
+User=nuqta
+Group=nuqta
+WorkingDirectory=/opt/nuqta
+Environment=PYTHONDONTWRITEBYTECODE=1 NUQTA_DATA=/var/lib/nuqta/data
+ExecStart=/opt/nuqta/.venv/bin/python -m app.backup
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nuqta/data /var/lib/nuqta/backups

@@ -1,0 +1,36 @@
+name: Web and Android runner smoke
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/smoke.yml"
+      - "smoke.py"
+      - "run_job.py"
+      - "*Runnerfile"
+      - "nuqta-*.sh"
+      - "nuqta-checks.py"
+      - "android-cache/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, android]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run the isolated sample and verify its artifact
+        run: python3 smoke.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nuqta-${{ matrix.target }}-smoke
+          path: smoke-output/
+          if-no-files-found: error
+          retention-days: 7

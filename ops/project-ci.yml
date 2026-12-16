@@ -1,0 +1,20 @@
+name: Isolated generated project tests
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build --file nuqta-ci/Runnerfile --tag nuqta-ci nuqta-ci
+      - run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pids-limit 160 --memory 384m --cpus 1 \
+            --user 1000:1000 --tmpfs /tmp:rw,nosuid,nodev,size=96m \
+            --volume "$PWD:/input:ro" nuqta-ci __KIND__

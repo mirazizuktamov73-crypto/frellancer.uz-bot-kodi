@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NUQTA AI Freelancer</title>
+  <link rel="stylesheet" href="./static/style.css">
+  <script src="./static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a href="./" class="brand"><span class="mark" aria-hidden="true"></span><span>NUQTA <small>AI Freelancer v1.0</small></span></a>
+  <div class="top-actions">
+    <span id="system-state" role="status" class="system"></span>
+    <select id="language" aria-label="Language"><option value="uz">O‘zbekcha</option><option value="ru">Русский</option><option value="en">English</option></select>
+    <button type="button" id="stop" class="danger" data-t="stop">Favqulodda to‘xtatish</button>
+    <button type="button" id="resume" data-t="resume" hidden>Qayta yoqish</button>
+  </div>
+</header>
+<div class="layout">
+  <aside class="nav">
+    <nav>
+      <a href="#overview" data-t="overview">Umumiy ko‘rinish</a>
+      <a href="#projects" data-t="projects">Loyihalar</a>
+      <a href="#reviews" data-t="reviews">Tasdiqlar</a>
+      <a href="#finance" data-t="finance">Moliya</a>
+      <a href="#monitor" data-t="monitor">Monitoring</a>
+    </nav>
+  </aside>
+  <main>
+    <section id="overview">
+      <div class="intro"><div><h1 data-t="overview">Umumiy ko‘rinish</h1></div><a href="#new" class="primary" data-t="new">Yangi loyiha</a></div>
+      <p id="feedback" role="status" hidden></p>
+      <div class="stats" id="stats"></div>
+    </section>
+    <section class="columns" id="projects">
+      <div class="panel">
+        <h2 data-t="projects">Loyihalar</h2>
+        <div id="project-list"></div>
+      </div>
+      <div class="panel" id="new">
+        <h2 data-t="new">Yangi loyiha</h2>
+        <form id="job-form">
+          <label><span data-t="title">Sarlavha</span><input name="title" maxlength="160" required></label>
+          <label><span data-t="type">Turi</span><select name="kind">
+            <option value="web">Web</option><option value="telegram">Telegram</option><option value="python">Python</option>
+            <option value="javascript">JavaScript</option><option value="api">API</option><option value="database">SQLite</option><option value="android">Android</option>
+          </select></label>
+          <label><span data-t="brief">Mijoz talabi</span><textarea name="description" rows="4" maxlength="12000" required></textarea></label>
+          <button class="primary" data-t="save">Saqlash</button>
+        </form>
+      </div>
+    </section>
+    <section id="detail" class="panel" hidden></section>
+    <section id="reviews" class="panel">
+      <h2 data-t="reviews">Tasdiqlar</h2><div id="approvals"></div>
+    </section>
+    <section class="columns" id="finance">
+      <div class="panel"><h2 data-t="finance">Moliya</h2><div id="ledger"></div>
+        <form id="money-form">
+          <label><span data-t="type">Turi</span><select name="direction"><option value="income" data-t="income">Daromad</option><option value="expense" data-t="expense">Xarajat</option></select></label>
+          <label><span data-t="amount">Summa (UZS)</span><input name="amount" type="number" min="1" max="1000000000000" required></label>
+          <label><span data-t="note">Izoh</span><input name="note" maxlength="400" required></label>
+          <button class="primary" data-t="save">Saqlash</button>
+        </form>
+      </div>
+      <div class="panel"><h2 data-t="usage">AI API sarfi</h2><div id="usage"></div></div>
+    </section>
+    <section class="columns" id="monitor">
+      <div class="panel"><h2 data-t="monitor">Monitoring</h2><div id="metrics"></div><h3 data-t="integration">Integratsiyalar</h3><div id="integrations"></div></div>
+      <div class="panel"><h2 data-t="progress">Vazifalar va xatolar</h2><div id="tasks"></div></div>
+    </section>
+    <section class="panel"><h2 data-t="audit">Audit jurnali</h2><div id="audit"></div></section>
+  </main>
+</div>
+</body>
+</html>

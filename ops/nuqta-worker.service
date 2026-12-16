@@ -1,0 +1,23 @@
+[Unit]
+Description=NUQTA background tasks and Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nuqta
+Group=nuqta
+WorkingDirectory=/opt/nuqta
+EnvironmentFile=/etc/nuqta/nuqta.env
+Environment=HOME=/var/lib/nuqta PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=ADMIN_PASSWORD
+ExecStart=/opt/nuqta/ops/worker-start.sh
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=35
+UMask=0077
+SyslogIdentifier=nuqta-worker
+
+[Install]
+WantedBy=multi-user.target

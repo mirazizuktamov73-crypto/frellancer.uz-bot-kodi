@@ -1,0 +1,21 @@
+FROM docker.io/library/gradle:8.9-jdk17
+USER root
+ARG ANDROID_TOOLS_SHA256=4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583
+ENV ANDROID_HOME=/opt/android
+ENV GRADLE_USER_HOME=/opt/gradle-cache
+RUN apt-get update && apt-get install -y --no-install-recommends curl unzip && rm -rf /var/lib/apt/lists/*
+RUN test -n "$ANDROID_TOOLS_SHA256" && mkdir -p /opt/android/cmdline-tools && \
+    curl --fail --location --retry 2 -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip && \
+    echo "$ANDROID_TOOLS_SHA256  /tmp/tools.zip" | sha256sum -c - && \
+    unzip -q /tmp/tools.zip -d /opt/android/cmdline-tools && rm /tmp/tools.zip && \
+    mv /opt/android/cmdline-tools/cmdline-tools /opt/android/cmdline-tools/latest
+RUN yes | /opt/android/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null && \
+    /opt/android/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
+COPY android-cache /opt/cache-project
+COPY nuqta-run.sh /usr/local/bin/nuqta-run
+RUN chmod 0555 /usr/local/bin/nuqta-run && cd /opt/cache-project && \
+    gradle --no-daemon --max-workers=1 -Dorg.gradle.jvmargs=-Xmx640m :app:testDebugUnitTest :app:assembleDebug && \
+    rm -rf /opt/cache-project /opt/gradle-cache/daemon /opt/gradle-cache/workers && \
+    find /opt/gradle-cache/caches/modules-2 -type f \( -name "*.lock" -o -name gc.properties \) -delete && \
+    chmod -R a+rX /opt/android /opt/gradle-cache
+ENTRYPOINT ["/usr/local/bin/nuqta-run"]

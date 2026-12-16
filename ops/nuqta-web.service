@@ -1,0 +1,26 @@
+[Unit]
+Description=NUQTA FastAPI administrator dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=nuqta
+Group=nuqta
+WorkingDirectory=/opt/nuqta
+EnvironmentFile=/etc/nuqta/nuqta.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=OPENAI_API_KEY GITHUB_TOKEN TELEGRAM_BOT_TOKEN AUTHORIZED_JOB_FEED_TOKEN
+ExecStart=/opt/nuqta/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8780 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nuqta/data
+MemoryMax=320M
+SyslogIdentifier=nuqta-web
+
+[Install]
+WantedBy=multi-user.target

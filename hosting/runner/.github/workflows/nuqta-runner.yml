@@ -1,0 +1,28 @@
+name: NUQTA isolated runner
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        required: true
+        type: string
+      nonce:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Claim task, build trusted toolchain and run isolated tests
+        env:
+          NUQTA_TASK: ${{ inputs.task }}
+          NUQTA_NONCE: ${{ inputs.nonce }}
+          NUQTA_RUNNER_URL: ${{ vars.NUQTA_RUNNER_URL }}
+          NUQTA_RUNNER_KEY: ${{ secrets.NUQTA_RUNNER_KEY }}
+          NUQTA_ANDROID_ENABLED: ${{ vars.NUQTA_ANDROID_ENABLED }}
+        run: python3 run_job.py

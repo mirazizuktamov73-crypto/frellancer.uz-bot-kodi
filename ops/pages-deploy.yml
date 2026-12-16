@@ -1,0 +1,76 @@
+name: Deploy an approved static site
+on:
+  workflow_dispatch:
+    inputs:
+      project_repo:
+        type: string
+        required: true
+      project_commit:
+        type: string
+        required: true
+      archive_sha256:
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Validate source coordinates
+        env:
+          REPO: ${{ inputs.project_repo }}
+          COMMIT: ${{ inputs.project_commit }}
+          DIGEST: ${{ inputs.archive_sha256 }}
+          OWNER: ${{ vars.NUQTA_SOURCE_OWNER }}
+        run: |
+          [[ -n "$OWNER" && "$REPO" =~ ^[A-Za-z0-9-]+/nuqta-[0-9a-f]{16}-[0-9]+$ ]]
+          [[ "${REPO%%/*}" == "$OWNER" && "$COMMIT" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ inputs.project_repo }}
+          ref: ${{ inputs.project_commit }}
+          token: ${{ secrets.NUQTA_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+      - name: Stage static assets without executing project code
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from shutil import copy2
+          source, target = Path("source"), Path("site")
+          allowed = {".html", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"}
+          for path in source.rglob("*"):
+              relative = path.relative_to(source)
+              if path.is_symlink() or any(p.startswith(".") for p in relative.parts):
+                  continue
+              if relative.parts[0] in {"nuqta-ci", "tests", "test"}:
+                  continue
+              if path.is_file() and path.suffix.lower() in allowed:
+                  if path.name.endswith((".test.js", ".spec.js")):
+                      continue
+                  out = target / relative
+                  out.parent.mkdir(parents=True, exist_ok=True)
+                  copy2(path, out)
+          if not (target / "index.html").is_file():
+              raise SystemExit("index.html is required")
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

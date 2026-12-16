@@ -1,0 +1,8 @@
+FROM docker.io/library/node:22-bookworm-slim AS node
+FROM docker.io/library/python:3.12-slim-bookworm
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY nuqta-run.sh /usr/local/bin/nuqta-run
+COPY nuqta-checks.py /opt/nuqta/checks.py
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && \
+    rm -rf /var/lib/apt/lists/* && chmod 0555 /usr/local/bin/nuqta-run
+ENTRYPOINT ["/usr/local/bin/nuqta-run"]
