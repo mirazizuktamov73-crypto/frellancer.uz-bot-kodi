@@ -85,7 +85,16 @@ function gemini(array $cfg,string $kind,string $prompt,array $context,int $max):
             'responseJsonSchema'=>$schema,'thinkingConfig'=>['thinkingLevel'=>'MINIMAL']],
     ]);
     need(strlen($payload)<105000,'AI so‘rovi juda katta.');
+    // Reserve against the shared daily limit before calling either Gemini endpoint.
+    // Use the higher rate and reserve one input token per byte as a conservative upper bound.
+    $reserve=(int)ceil(strlen($payload)*0.30+$max*2.50);
+    $usageId=tx(function() use($cfg,$reserve) {
+        enabled(); $day=today(); $spent=(int)one('SELECT coalesce(sum(micro_usd),0) AS money FROM ai_usage WHERE day=?',[$day])['money'];
+        need($spent+$reserve<=(int)($cfg['daily_limit']??2000000),'Kunlik AI xarajat limiti yetarli emas.');
+        run("INSERT INTO ai_usage(day,model,micro_usd,status) VALUES(?,? ,?,'reserved')",[$day,'gemini-shared',$reserve]); return (int)db()->lastInsertId();
+    });
     $failures=[];
+    $chosenModel='';
     foreach(['gemini-3.5-flash-lite'=>'v1','gemini-3.1-flash-lite'=>'v1beta'] as $model=>$version) {
         enabled();
         try {
@@ -96,7 +105,7 @@ function gemini(array $cfg,string $kind,string $prompt,array $context,int $max):
             $failures[]="$model $version HTTPS ulanishida xato";
             continue;
         }
-        if($status===200) break;
+        if($status===200) { $chosenModel=$model; break; }
         $error=json_decode($raw,true)['error']??[];
         $reason=$error['status']??'';
         $detail=is_string($reason)&&preg_match('/^[A-Z_]{3,32}$/D',$reason)?" ($reason)":'';
@@ -109,8 +118,10 @@ function gemini(array $cfg,string $kind,string $prompt,array $context,int $max):
     $result=dec($raw);
     if(isset($result['usageMetadata'])) {
         $usage=$result['usageMetadata'];
-        run("INSERT INTO ai_usage(day,model,micro_usd,status,input_tokens,output_tokens) VALUES(?,?,0,'settled',?,?)",
-            [today(),$model,(int)($usage['promptTokenCount']??0),(int)($usage['candidatesTokenCount']??0)+(int)($usage['thoughtsTokenCount']??0)]);
+        $rates=$chosenModel==='gemini-3.1-flash-lite'?[0.25,1.50]:[0.30,2.50];
+        $in=(int)($usage['promptTokenCount']??0); $out=(int)($usage['candidatesTokenCount']??0)+(int)($usage['thoughtsTokenCount']??0);
+        run("UPDATE ai_usage SET model=?,status='settled',micro_usd=?,input_tokens=?,output_tokens=? WHERE id=?",
+            [$chosenModel,(int)ceil($in*$rates[0]+$out*$rates[1]),$in,$out,$usageId]);
     }
     $candidate=$result['candidates'][0]??[];
     need(($candidate['finishReason']??'')==='STOP','Gemini javobi yakunlanmadi yoki bloklandi.');
@@ -174,3 +185,4 @@ function deploy(array $cfg,array $p): string {
         ['ref'=>$target[2],'inputs'=>['project_repo'=>$p['repo'],'project_commit'=>$p['commit'],'archive_sha256'=>$p['digest']]]);
     return 'GitHub deploy workflow yuborildi'.(!empty($result['workflow_run_id'])?' · Run '.$result['workflow_run_id']:'');
 }
+

@@ -79,9 +79,9 @@ function contraOAuthMetadata(): array {
         'Contra OAuth serveri rasmiy avtomatik ro‘yxatdan o‘tishni taqdim etmadi.');
     foreach(['authorization_endpoint','token_endpoint','registration_endpoint'] as $key)
         need(contraTrustedUrl((string)$oauth[$key]),'Contra OAuth metama’lumoti yaroqsiz.');
-    return ['resource'=>$resource,'oauth'=>$oauth,'issuer'=>(string)($oauth['issuer']??$issuer)];
+    return ['resource'=>$resource,'oauth'=>$oauth,'issuer'=>(string)($oauth['issuer']??$issuer),'requested_scope'=>$requestedScope];
 }
-function contraStartOAuth(array $cfg,string $private): string {
+function contraStartOAuth(array $cfg,string $private,?int $telegramUser=null): string {
     $redirect=rtrim((string)$cfg['origin'],'/').'/connections.php?action=contra_callback';
     need(contraUrl($redirect),'NUQTA OAuth qaytish manzili yaroqsiz.');
     $discovery=contraOAuthMetadata(); $oauth=$discovery['oauth']; $resource=$discovery['resource'];
@@ -103,12 +103,16 @@ function contraStartOAuth(array $cfg,string $private): string {
     $scopes=array_values(array_filter($scopes,fn($scope)=>is_string($scope)
         &&preg_match('/read|profile|job|feed|opportunit/i',$scope)
         &&!preg_match('/write|apply|send|payment|invoice|create|delete|update|manage/i',$scope)));
-    if(!$scopes&&$requestedScope!=='') $scopes=preg_split('/\s+/',$requestedScope)?:[];
+    if(!$scopes&&$discovery['requested_scope']!=='') $scopes=preg_split('/\s+/',$discovery['requested_scope'])?:[];
     $pending=['state'=>$state,'verifier'=>$verifier,'redirect_uri'=>$redirect,'client_id'=>$clientId,
         'token_endpoint'=>$oauth['token_endpoint'],'issuer'=>$discovery['issuer'],
         'resource'=>(string)($resource['resource']??CONTRA_MCP_URL),'scope'=>implode(' ',array_slice($scopes,0,20)),
         'expires'=>time()+900];
-    settingput('contra.oauth.pending',enc($pending));
+    if($telegramUser!==null) {
+        run('DELETE FROM user_oauth_flows WHERE expires<?',[time()]);
+        run('INSERT INTO user_oauth_flows(state_hash,telegram_id,payload,expires) VALUES(?,?,?,?)',
+            [hash('sha256',$state),$telegramUser,connectionSeal($cfg,$pending),$pending['expires']]);
+    } else settingput('contra.oauth.pending',enc($pending));
     $query=['client_id'=>$clientId,'redirect_uri'=>$redirect,'response_type'=>'code',
         'code_challenge'=>contraB64(hash('sha256',$verifier,true)),'code_challenge_method'=>'S256','state'=>$state];
     if($pending['scope']!=='') $query['scope']=$pending['scope'];
@@ -116,6 +120,15 @@ function contraStartOAuth(array $cfg,string $private): string {
     return $oauth['authorization_endpoint'].'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
 }
 function contraFinishOAuth(array $query,array $cfg,string $private): string {
+    $stateValue=$query['state']??'';
+    if(is_string($stateValue)&&$stateValue!=='') {
+        $flow=one('SELECT * FROM user_oauth_flows WHERE state_hash=?',[hash('sha256',$stateValue)]);
+        if($flow!==null) {
+            run('DELETE FROM user_oauth_flows WHERE state_hash=?',[$flow['state_hash']]);
+            need((int)$flow['expires']>=time(),'Contra ulanish havolasi muddati tugagan. Botdan /connect ni qayta yuboring.',400);
+            return contraFinishUserOAuth($query,$cfg,$flow);
+        }
+    }
     $raw=setting('contra.oauth.pending'); need($raw!==null,'Contra ulanish so‘rovi muddati tugagan. Paneldan qayta boshlang.',400);
     $pending=dec($raw); settingput('contra.oauth.pending','');
     need((int)($pending['expires']??0)>=time(),'Contra ulanish so‘rovi muddati tugagan. Paneldan qayta boshlang.',400);
@@ -143,6 +156,32 @@ function contraFinishOAuth(array $query,array $cfg,string $private): string {
     audit('web:'.($GLOBALS['contra_auth_user']??'admin'),'integration_updated',null,'contra');
     return 'Contra ulandi. Ish lentasini keyingi cron tekshiradi.';
 }
+function contraFinishUserOAuth(array $query,array $cfg,array $flow): string {
+    $pending=connectionOpen($cfg,(string)$flow['payload']);
+    if(!empty($query['error'])) throw new Fault('Contra ruxsat berilmadi: '.preg_replace('/[^A-Za-z0-9_-]/','',(string)$query['error']),400);
+    need(isset($query['state'],$query['code'])&&is_string($query['state'])&&is_string($query['code'])
+        &&strlen($query['code'])<=4096&&hash_equals((string)$pending['state'],$query['state']),
+        'Contra OAuth state tekshiruvi o‘tmadi.',403);
+    if(isset($query['iss'])) need(is_string($query['iss'])&&hash_equals((string)$pending['issuer'],$query['iss']),'Contra OAuth issuer mos kelmadi.',403);
+    $body=http_build_query(['grant_type'=>'authorization_code','code'=>(string)$query['code'],
+        'redirect_uri'=>$pending['redirect_uri'],'client_id'=>$pending['client_id'],'code_verifier'=>$pending['verifier'],
+        'resource'=>$pending['resource']],'','&',PHP_QUERY_RFC3986);
+    [$status,$rawBody]=http('POST',$pending['token_endpoint'],['Accept: application/json','Content-Type: application/x-www-form-urlencoded'],$body,25);
+    need($status>=200&&$status<300,'Contra ruxsat tokeni olinmadi. HTTP '.$status.'.',502);
+    $token=dec($rawBody); need(!empty($token['access_token']),'Contra access token qaytmadi.',502);
+    $data=['contra_oauth_access_token'=>$token['access_token'],'contra_oauth_refresh_token'=>$token['refresh_token']??'',
+        'contra_oauth_expires_at'=>time()+(int)($token['expires_in']??3600),'contra_oauth_token_endpoint'=>$pending['token_endpoint'],
+        'contra_oauth_resource'=>$pending['resource'],'contra_oauth_client_id'=>$pending['client_id']];
+    $user=(int)$flow['telegram_id']; saveUserConnection($user,'contra',$data,$cfg);
+    $account=array_merge($cfg,$data); $account['_telegram_user_id']=$user;
+    [$tools]=contraMcpTools($account); $hasFeed=false;
+    foreach($tools as $tool) if(($tool['name']??'')==='list_job_feed') $hasFeed=true;
+    need($hasFeed,'Contra ulandi, lekin ish lentasi ruxsati topilmadi. /connect orqali qayta urinib ko‘ring.');
+    settingput("contra.$user.next_poll",'0'); settingput("contra.$user.last_success",'0');
+    sendText($cfg,$user,'Contra akkauntingiz NUQTA’ga ulandi. Mos ishlarni cron tekshira boshlaydi.');
+    audit('telegram:'.$user,'integration_updated',null,'contra');
+    return 'Contra akkaunti NUQTA’ga ulandi.';
+}
 function contraAccessToken(array &$cfg): string {
     $token=(string)($cfg['contra_oauth_access_token']??'');
     need($token!=='','Contra OAuth hali ulanmagan. Integratsiyalar sahifasida Contra’ni ulang.');
@@ -158,7 +197,11 @@ function contraAccessToken(array &$cfg): string {
     $cfg['contra_oauth_access_token']=$result['access_token'];
     if(!empty($result['refresh_token'])) $cfg['contra_oauth_refresh_token']=$result['refresh_token'];
     $cfg['contra_oauth_expires_at']=time()+(int)($result['expires_in']??3600);
-    contraSaveConfig(__DIR__,$cfg);
+    $user=(int)($cfg['_telegram_user_id']??0);
+    if($user>0) {
+        $data=[]; foreach(['contra_oauth_access_token','contra_oauth_refresh_token','contra_oauth_expires_at','contra_oauth_token_endpoint','contra_oauth_resource','contra_oauth_client_id'] as $key) if(isset($cfg[$key])) $data[$key]=$cfg[$key];
+        saveUserConnection($user,'contra',$data,$cfg);
+    } else contraSaveConfig(__DIR__,$cfg);
     return $cfg['contra_oauth_access_token'];
 }
 function contraRpc(array &$cfg,array $request,?string $session=null,string $protocol='2025-03-26'): array {
@@ -259,8 +302,8 @@ function contraBudget(array $job): array {
     }
     return [$display,$currency,$minimum,$maximum];
 }
-function importContraJobs(array $jobs): int {
-    return tx(function() use($jobs) {
+function importContraJobs(array $jobs,int $owner): int {
+    return tx(function() use($jobs,$owner) {
         if(setting('paused')==='1') return 0;
         $count=0;
         foreach($jobs as $job) {
@@ -274,35 +317,48 @@ function importContraJobs(array $jobs): int {
             [$price,$currency,$minimum]=contraBudget($job);
             $source="Contra · $url".($price!==''?"\nBudjet: $price":'');
             $description=$source."\n\n".freelancerTruncate($body,18000-strlen($source)-2);
-            $id='contra:'.(string)$sourceId;
-            $insert=run('INSERT INTO projects(source_id,title,description,kind) VALUES(?,?,?,?) ON CONFLICT(source_id) DO NOTHING',
-                [$id,freelancerTruncate($title,600),$description,$telegram?'telegram':'web']);
+            $sourceId='contra:'.$owner.':'.(string)$sourceId;
+            $insert=run('INSERT INTO projects(source_id,title,description,kind,owner_id) VALUES(?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING',
+                [$sourceId,freelancerTruncate($title,600),$description,$telegram?'telegram':'web',$owner]);
             if($insert->rowCount()===0) continue;
             $project=(int)db()->lastInsertId();
             $autoAnalyze=$currency==='USD'&&$minimum!==null&&(float)$minimum>20.0;
             if($autoAnalyze) queue($project,'analyze','worker:contra:auto');
             $type=$telegram?'Telegram bot':'Veb sayt';
-            notice("Contra · $type · #$project\n$title".($price!==''?"\nBudjet: $price":'')."\n$url");
-            if($autoAnalyze) notice("Loyiha #$project · $20 dan yuqori USD budjet · tahlil avtomatik navbatga qo‘yildi.");
-            audit('contra','job_imported',$project,$id); $count++;
+            notice("Contra · $type · #$project\n$title".($price!==''?"\nBudjet: $price":'')."\n$url",null,null,$owner);
+            if($autoAnalyze) notice("Loyiha #$project · $20 dan yuqori USD budjet · tahlil avtomatik navbatga qo‘yildi.",null,null,$owner);
+            audit('contra:'.$owner,'job_imported',$project,$sourceId); $count++;
         }
         return $count;
     });
 }
 function pollContra(array $cfg): void {
+    foreach(connectedUsers('contra',$cfg) as $owner) {
+        $connection=userConnection($owner,'contra',$cfg);
+        if($connection===null && $owner===(int)($cfg['telegram_users'][0]??0)) {
+            $connection=[]; foreach(['contra_oauth_access_token','contra_oauth_refresh_token','contra_oauth_expires_at','contra_oauth_token_endpoint','contra_oauth_resource','contra_oauth_client_id'] as $key) if(isset($cfg[$key])) $connection[$key]=$cfg[$key];
+        }
+        if(empty($connection['contra_oauth_access_token'])) continue;
+        $account=array_merge($cfg,$connection); $account['_telegram_user_id']=$owner;
+        pollContraAccount($account,$owner);
+    }
+}
+function pollContraAccount(array $cfg,int $owner): void {
     $now=time();
-    if(empty($cfg['contra_oauth_access_token'])||setting('paused')==='1'||(int)setting('contra.next_poll')>$now) return;
-    settingput('contra.next_poll',(string)($now+60));
+    $nextKey="contra.$owner.next_poll"; $lastKey="contra.$owner.last_success"; $errorKey="contra.$owner.last_error";
+    if(empty($cfg['contra_oauth_access_token'])||setting('paused')==='1'||(int)setting($nextKey)>$now) return;
+    settingput($nextKey,(string)($now+60));
     try {
         [$tools,$session,$protocol]=contraMcpTools($cfg);
         $response=contraMcpTool($cfg,'list_job_feed',[],$tools,$session,$protocol);
         $data=contraToolData($response); $jobs=contraRecords($data);
-        importContraJobs($jobs);
-        settingput('contra.last_error','');
-        settingput('contra.last_success',(string)$now);
+        importContraJobs($jobs,$owner);
+        settingput($errorKey,'');
+        settingput($lastKey,(string)$now);
     } catch(Throwable $error) {
         $detail=$error instanceof Fault?$error->getMessage():get_class($error);
-        settingput('contra.last_error',mbSafe($detail,240,true));
-        audit('contra','job_feed_failed',null,$detail);
+        settingput($errorKey,mbSafe($detail,240,true));
+        audit('contra:'.$owner,'job_feed_failed',null,$detail);
     }
 }
+

@@ -3,8 +3,9 @@ CREATE TABLE IF NOT EXISTS projects (
  id INTEGER PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL,
  kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new',
  analysis TEXT, archive TEXT, digest TEXT, repo TEXT, branch TEXT, commit_sha TEXT,
- source_id TEXT UNIQUE, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ source_id TEXT UNIQUE, owner_id INTEGER, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner_id,id);
 CREATE TABLE IF NOT EXISTS tasks (
  id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id),
  action TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', actor TEXT NOT NULL,
@@ -36,12 +37,31 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 CREATE INDEX IF NOT EXISTS ai_usage_day ON ai_usage(day);
 CREATE TABLE IF NOT EXISTS telegram_updates (id INTEGER PRIMARY KEY, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS notices (
- id INTEGER PRIMARY KEY, message TEXT NOT NULL, archive TEXT, digest TEXT,
+ id INTEGER PRIMARY KEY, message TEXT NOT NULL, archive TEXT, digest TEXT, recipient INTEGER,
  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS notices_recipient ON notices(recipient,id);
+CREATE TABLE IF NOT EXISTS telegram_users (
+ id INTEGER PRIMARY KEY, active INTEGER NOT NULL DEFAULT 1,
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS user_connections (
+ telegram_id INTEGER NOT NULL, service TEXT NOT NULL, secret TEXT NOT NULL,
+ updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(telegram_id,service)
+);
+CREATE TABLE IF NOT EXISTS connection_links (
+ token_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL,
+ expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_oauth_flows (
+ state_hash TEXT PRIMARY KEY, telegram_id INTEGER NOT NULL,
+ payload TEXT NOT NULL, expires INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS runner_jobs (
  task INTEGER PRIMARY KEY REFERENCES tasks(id), attempt INTEGER NOT NULL, nonce TEXT NOT NULL,
  manifest TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, run_id INTEGER,
  expires INTEGER NOT NULL
 );
-PRAGMA user_version=1;
+PRAGMA user_version=2;
+

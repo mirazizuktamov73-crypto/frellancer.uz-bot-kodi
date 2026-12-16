@@ -30,8 +30,29 @@ function db(): PDO {
     if (!is_dir($path) && !mkdir($path, 0700) && !is_dir($path)) throw new Fault('Data katalogi yozilmaydi.', 503);
     $pdo = new PDO('sqlite:'.$path.'/nuqta.sqlite3', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     $pdo->exec('PRAGMA busy_timeout=7000; PRAGMA foreign_keys=ON;');
-    if ((int)$pdo->query('PRAGMA user_version')->fetchColumn() < 1) {
+    $version=(int)$pdo->query('PRAGMA user_version')->fetchColumn();
+    if ($version===0) {
         $pdo->exec(file_get_contents(__DIR__.'/schema.sql'));
+        $version=2;
+    } elseif ($version===1) {
+        $pdo->exec(file_get_contents(__DIR__.'/migration-1-to-2.sql'));
+        $version=2;
+    }
+    if($version>=2) {
+        $users=config()['telegram_users']??[];
+        foreach($users as $user) if(is_int($user)&&$user>0) {
+            $q=$pdo->prepare('INSERT OR IGNORE INTO telegram_users(id) VALUES(?)'); $q->execute([$user]);
+        }
+        if($users) {
+            $owner=(int)reset($users);
+            if($owner>0) { $q=$pdo->prepare('UPDATE projects SET owner_id=? WHERE owner_id IS NULL'); $q->execute([$owner]); }
+        }
+        $migrated=$pdo->query("SELECT 1 FROM settings WHERE key='tenant_source_ids_v2'")->fetchColumn();
+        if(!$migrated) {
+            $pdo->exec("UPDATE projects SET source_id='freelancer:'||owner_id||':'||replace(source_id,'freelancer.com:','') WHERE owner_id IS NOT NULL AND source_id LIKE 'freelancer.com:%'");
+            $pdo->exec("UPDATE projects SET source_id='contra:'||owner_id||':'||substr(source_id,8) WHERE owner_id IS NOT NULL AND source_id LIKE 'contra:%'");
+            $pdo->exec("INSERT OR IGNORE INTO settings(key,value) VALUES('tenant_source_ids_v2','1')");
+        }
     }
     return $pdo;
 }
@@ -55,17 +76,63 @@ function audit(string $actor,string $event,?int $pid=null,string $detail=''): vo
 }
 function need(bool $condition, string $msg, int $status=409): void { if (!$condition) throw new Fault($msg,$status); }
 function project(int $id): array { return one('SELECT * FROM projects WHERE id=?',[$id]) ?? throw new Fault('Loyiha topilmadi.',404); }
+function telegramAdmin(array $cfg,int $user): bool {
+    foreach($cfg['telegram_users']??[] as $admin) if(is_numeric($admin)&&(int)$admin===$user) return true;
+    return false;
+}
+function registerTelegramUser(int $user): void {
+    need($user>0,'Telegram hisob yaroqsiz.',400);
+    run('INSERT INTO telegram_users(id) VALUES(?) ON CONFLICT(id) DO UPDATE SET active=1',[$user]);
+}
+function requireProjectOwner(int $id,?int $user,array $cfg=[]): array {
+    $p=project($id);
+    if($user!==null&&!telegramAdmin($cfg,$user)) need((int)($p['owner_id']??0)===$user,'Bu loyiha boshqa foydalanuvchiga tegishli.',404);
+    return $p;
+}
+function connectionSeal(array $cfg,array $data): string {
+    $seed=(string)($cfg['telegram_webhook_secret']??'');
+    need(strlen($seed)>=32,'Maxfiy ulanish kaliti sozlanmagan.',503);
+    need(function_exists('openssl_encrypt'),'OpenSSL kengaytmasi kerak.',503);
+    $key=hash_hmac('sha256','NUQTA user connections v1',$seed,true); $nonce=random_bytes(12); $tag='';
+    $cipher=openssl_encrypt(enc($data),'aes-256-gcm',$key,OPENSSL_RAW_DATA,$nonce,$tag,'nuqta-v1',16);
+    need(is_string($cipher)&&strlen($tag)===16,'Ulanish ma’lumoti himoyalanmadi.',503);
+    return base64_encode($nonce.$tag.$cipher);
+}
+function connectionOpen(array $cfg,string $sealed): array {
+    $raw=base64_decode($sealed,true); need(is_string($raw)&&strlen($raw)>=29,'Ulangan akkaunt yozuvi yaroqsiz.',500);
+    $seed=(string)($cfg['telegram_webhook_secret']??''); need(strlen($seed)>=32,'Maxfiy ulanish kaliti sozlanmagan.',503);
+    $key=hash_hmac('sha256','NUQTA user connections v1',$seed,true);
+    $plain=openssl_decrypt(substr($raw,28),'aes-256-gcm',$key,OPENSSL_RAW_DATA,substr($raw,0,12),substr($raw,12,16),'nuqta-v1');
+    need(is_string($plain),'Ulangan akkauntni ochib bo‘lmadi. Qayta ulang.',500);
+    $data=dec($plain); need(is_array($data),'Ulangan akkaunt yozuvi noto‘g‘ri.',500); return $data;
+}
+function userConnection(int $user,string $service,array $cfg): ?array {
+    $row=one('SELECT secret FROM user_connections WHERE telegram_id=? AND service=?',[$user,$service]);
+    return $row?connectionOpen($cfg,$row['secret']):null;
+}
+function saveUserConnection(int $user,string $service,array $data,array $cfg): void {
+    need(in_array($service,['freelancer','contra'],true),'Ulanish turi noto‘g‘ri.',400);
+    $sealed=connectionSeal($cfg,$data);
+    run('INSERT INTO user_connections(telegram_id,service,secret) VALUES(?,?,?) ON CONFLICT(telegram_id,service) DO UPDATE SET secret=excluded.secret,updated=CURRENT_TIMESTAMP',[$user,$service,$sealed]);
+}
+function connectedUsers(string $service,array $cfg): array {
+    $out=[]; foreach(rows('SELECT telegram_id FROM user_connections WHERE service=? ORDER BY telegram_id',[$service]) as $r) $out[]=(int)$r['telegram_id'];
+    if($service==='freelancer'&&!empty($cfg['freelancer_oauth_token'])&&!empty($cfg['telegram_users'][0])) { $id=(int)$cfg['telegram_users'][0]; if(!in_array($id,$out,true)) $out[]=$id; }
+    if($service==='contra'&&!empty($cfg['contra_oauth_access_token'])&&!empty($cfg['telegram_users'][0])) { $id=(int)$cfg['telegram_users'][0]; if(!in_array($id,$out,true)) $out[]=$id; }
+    return $out;
+}
+function ensureProjectOwner(int $id,int $user): void { run('UPDATE projects SET owner_id=? WHERE id=? AND owner_id IS NULL',[$user,$id]); }
 function enabled(): void { need(setting('paused')!=='1','Navbat to‘xtatilgan.'); }
-function addJob(string $title,string $description,string $kind,string $actor): int {
+function addJob(string $title,string $description,string $kind,string $actor,?int $owner=null): int {
     $title=trim($title); $description=trim($description);
     need($title!=='' && strlen($title)<=600 && $description!=='' && strlen($description)<=18000 && in_array($kind,KINDS,true),'Loyiha tafsilotlari yaroqsiz.');
-    return tx(function() use($title,$description,$kind,$actor) {
-        run('INSERT INTO projects(title,description,kind) VALUES(?,?,?)',[$title,$description,$kind]);
-        $id=(int)db()->lastInsertId(); audit($actor,'job_added',$id); notice("Yangi loyiha #$id · $title"); return $id;
+    return tx(function() use($title,$description,$kind,$actor,$owner) {
+        run('INSERT INTO projects(title,description,kind,owner_id) VALUES(?,?,?,?)',[$title,$description,$kind,$owner]);
+        $id=(int)db()->lastInsertId(); audit($actor,'job_added',$id); notice("Yangi loyiha #$id · $title",null,null,$owner); return $id;
     });
 }
-function notice(string $message,?string $archive=null,?string $digest=null): void {
-    run('INSERT INTO notices(message,archive,digest) VALUES(?,?,?)',[$message,$archive,$digest]);
+function notice(string $message,?string $archive=null,?string $digest=null,?int $recipient=null): void {
+    run('INSERT INTO notices(message,archive,digest,recipient) VALUES(?,?,?,?)',[$message,$archive,$digest,$recipient]);
 }
 function busy(int $id): bool {
     return one("SELECT id FROM tasks WHERE project=? AND status IN ('queued','running','dispatching','waiting')",[$id])!==null;
@@ -75,9 +142,9 @@ function queue(int $id,string $action,string $actor,array $payload=[]): int {
     run('INSERT INTO tasks(project,action,actor,payload) VALUES(?,?,?,?)',[$id,$action,$actor,enc($payload)]);
     $tid=(int)db()->lastInsertId(); audit($actor,$action.'_queued',$id,(string)$tid); return $tid;
 }
-function queueProject(int $id,string $action,string $actor): int {
-    return tx(function() use($id,$action,$actor) {
-        enabled(); $p=project($id);
+function queueProject(int $id,string $action,string $actor,?int $owner=null,array $cfg=[]): int {
+    return tx(function() use($id,$action,$actor,$owner,$cfg) {
+        enabled(); $p=requireProjectOwner($id,$owner,$cfg);
         $states=['analyze'=>['new','analyzed'],'build'=>['approved','built']];
         need(in_array($p['state'],$states[$action]??[],true),'Loyiha holati bu amalga mos emas.');
         need(one("SELECT id FROM approvals WHERE project=? AND status='pending'",[$id])===null,'Avval kutayotgan tasdiqni hal qiling.');
@@ -92,9 +159,9 @@ function queueProject(int $id,string $action,string $actor): int {
         return queue($id,$action,$actor,$payload);
     });
 }
-function askApproval(int $id,array $b,string $actor,array $cfg): int {
-    return tx(function() use($id,$b,$actor,$cfg) {
-        enabled(); $p=project($id); $action=(string)($b['action']??'');
+function askApproval(int $id,array $b,string $actor,array $cfg,?int $owner=null): int {
+    return tx(function() use($id,$b,$actor,$cfg,$owner) {
+        enabled(); $p=requireProjectOwner($id,$owner,$cfg); $action=(string)($b['action']??'');
         $text=trim((string)($b['note']??'')); $lang=$b['language']??'uz';
         need(!busy($id),'Loyihada faol vazifa bor.');
         need(one("SELECT id FROM approvals WHERE project=? AND action=? AND status='pending'",[$id,$action])===null,'Tasdiq allaqachon kutilmoqda.');
@@ -119,14 +186,14 @@ function askApproval(int $id,array $b,string $actor,array $cfg): int {
             need($text!=='' && strlen($text)<=900,'Tafsilot yoki qabul qiluvchini kiriting.'); $payload['note']=$text;
         }
         run('INSERT INTO approvals(project,action,payload,actor) VALUES(?,?,?,?)',[$id,$action,enc($payload),$actor]);
-        $aid=(int)db()->lastInsertId(); audit($actor,$action.'_requested',$id,(string)$aid); notice("Tasdiq #$aid · #$id $action");
+        $aid=(int)db()->lastInsertId(); audit($actor,$action.'_requested',$id,(string)$aid); notice("Tasdiq #$aid · #$id $action",null,null,$p['owner_id']===null?null:(int)$p['owner_id']);
         return $aid;
     });
 }
-function decide(int $id,string $decision,string $actor): string {
-    return tx(function() use($id,$decision,$actor) {
-        enabled(); $a=one('SELECT * FROM approvals WHERE id=?',[$id]); need($a!==null,'Tasdiq topilmadi.',404);
-        $pid=(int)$a['project']; $action=$a['action']; $payload=dec($a['payload']); $p=project($pid); $task=null;
+function decide(int $id,string $decision,string $actor,?int $owner=null,array $cfg=[]): string {
+    return tx(function() use($id,$decision,$actor,$owner,$cfg) {
+        enabled(); $a=one('SELECT a.* FROM approvals a JOIN projects p ON p.id=a.project WHERE a.id=?'.($owner!==null&&!telegramAdmin($cfg,$owner)?' AND p.owner_id=?':''),$owner!==null&&!telegramAdmin($cfg,$owner)?[$id,$owner]:[$id]); need($a!==null,'Tasdiq topilmadi.',404);
+        $pid=(int)$a['project']; $action=$a['action']; $payload=dec($a['payload']); $p=requireProjectOwner($pid,$owner,$cfg); $task=null;
         if ($decision==='approve' && $a['status']==='pending') {
             need(!busy($pid),'Loyihada faol vazifa bor.');
             if (isset($payload['digest'])) need($p['digest']===$payload['digest'],'ZIP versiyasi o‘zgargan.');
@@ -176,8 +243,10 @@ function finish(array $t,string $status,string $detail,?string $archive=null,?st
     run('UPDATE tasks SET status=?,detail=? WHERE id=?',[$status,$detail,$id]);
     run('UPDATE approvals SET status=? WHERE task=?',[$status==='done'?'completed':$status,$id]);
     audit('worker',$t['action'].'_'.$status,$pid,$detail);
-    notice("#$pid · ".$t['action']." · $status\n".$detail,$archive,$digest);
+    $p=project($pid);
+    notice("#$pid · ".$t['action']." · $status\n".$detail,$archive,$digest,$p['owner_id']===null?null:(int)$p['owner_id']);
 }
 function checkTask(int $id,string $status): array {
     enabled(); $t=one('SELECT * FROM tasks WHERE id=? AND status=?',[$id,$status]); need($t!==null,'Vazifa ushbu holatda emas.',409); return $t;
 }
+

@@ -42,21 +42,23 @@ function freelancerTruncate(string $value,int $bytes): string {
     return substr($value,0,$bytes);
 }
 
-function importFreelancerProjects(array $projects): int {
-    return tx(function() use($projects) {
+function importFreelancerProjects(array $projects,int $owner): int {
+    return tx(function() use($projects,$owner) {
         if (setting('paused')==='1') return 0;
         $count=0;
         foreach($projects as $project) {
             if (!is_array($project) || !($job=freelancerProject($project))) continue;
-            $insert=run('INSERT INTO projects(source_id,title,description,kind) VALUES(?,?,?,?) ON CONFLICT(source_id) DO NOTHING',
-                [$job['source_id'],$job['title'],$job['description'],$job['kind']]);
+            $sourceTail=preg_replace('/^freelancer\.com:/','',$job['source_id']);
+            $sourceId='freelancer:'.$owner.':'.$sourceTail;
+            $insert=run('INSERT INTO projects(source_id,title,description,kind,owner_id) VALUES(?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING',
+                [$sourceId,$job['title'],$job['description'],$job['kind'],$owner]);
             if ($insert->rowCount()===0) continue;
             $id=(int)db()->lastInsertId();
             $analysisQueued=$job['auto_analyze']?queue($id,'analyze','worker:freelancer:auto'):null;
             $type=$job['kind']==='telegram'?'Telegram bot':'Veb sayt';
             $price=$job['price']!==''?"\nBudjet: {$job['price']}":'';
-            notice("Freelancer.com · $type · #$id\n{$job['title']}$price\n{$job['url']}");
-            if($analysisQueued!==null) notice("Loyiha #$id · $20 dan yuqori USD budjet · tahlil avtomatik navbatga qo‘yildi.");
+            notice("Freelancer.com · $type · #$id\n{$job['title']}$price\n{$job['url']}",null,null,$owner);
+            if($analysisQueued!==null) notice("Loyiha #$id · $20 dan yuqori USD budjet · tahlil avtomatik navbatga qo‘yildi.",null,null,$owner);
             audit('freelancer.com','job_imported',$id,$job['source_id']);
             $count++;
         }
@@ -65,13 +67,21 @@ function importFreelancerProjects(array $projects): int {
 }
 
 function pollFreelancer(array $cfg): void {
-    $token=$cfg['freelancer_oauth_token']??'';
+    foreach(connectedUsers('freelancer',$cfg) as $owner) {
+        $connection=userConnection($owner,'freelancer',$cfg);
+        $token=$connection!==null?(string)($connection['access_token']??''):(($owner===(int)($cfg['telegram_users'][0]??0))?(string)($cfg['freelancer_oauth_token']??''):'');
+        if($token==='') continue;
+        pollFreelancerAccount($cfg,$token,$owner);
+    }
+}
+function pollFreelancerAccount(array $cfg,string $token,int $owner): void {
     $now=time();
-    if ($token==='' || setting('paused')==='1' || (int)setting('freelancer.next_poll')>$now) return;
+    $nextKey="freelancer.$owner.next_poll"; $lastKey="freelancer.$owner.last_success";
+    if (setting('paused')==='1' || (int)setting($nextKey)>$now) return;
     // Check once a minute for faster alerts. Keep one newest page per keyword
     // (four requests per minute max) and honor Retry-After on HTTP 429 below.
-    settingput('freelancer.next_poll',(string)($now+60));
-    $last=(int)setting('freelancer.last_success');
+    settingput($nextKey,(string)($now+60));
+    $last=(int)setting($lastKey);
     $since=$last>0?max(0,$last-600):$now-3600;
     $projects=[];
     try {
@@ -85,7 +95,7 @@ function pollFreelancer(array $cfg): void {
                 if ($status===429) {
                     $retry=$headers['retry-after']??'';
                     $wait=ctype_digit($retry)?(int)$retry:(int)strtotime($retry)-time();
-                    settingput('freelancer.next_poll',(string)(time()+max(300,$wait)));
+                    settingput($nextKey,(string)(time()+max(300,$wait)));
                 }
                 need($status===200,"Freelancer.com HTTP $status",502);
                 $payload=dec($body);
@@ -95,9 +105,10 @@ function pollFreelancer(array $cfg): void {
                 if (count($batch)<25) break;
             }
         }
-        importFreelancerProjects($projects);
-        settingput('freelancer.last_success',(string)$now);
+        importFreelancerProjects($projects,$owner);
+        settingput($lastKey,(string)$now);
     } catch (Throwable $error) {
-        audit('freelancer.com','job_feed_failed',null,$error instanceof Fault?$error->getMessage():get_class($error));
+        audit('freelancer.com:'.$owner,'job_feed_failed',null,$error instanceof Fault?$error->getMessage():get_class($error));
     }
 }
+

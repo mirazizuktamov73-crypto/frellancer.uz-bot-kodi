@@ -5,7 +5,7 @@ require_once __DIR__.'/telegram.php';
 
 switch($argv[1]??'check') {
     case 'check':
-        foreach(['curl','pdo_sqlite','zip'] as $e) printf("%s: %s\n",$e, extension_loaded($e)?'OK':'MISSING');
+        foreach(['curl','pdo_sqlite','zip','openssl'] as $e) printf("%s: %s\n",$e, extension_loaded($e)?'OK':'MISSING');
         echo 'PHP '.PHP_VERSION."\n";
         echo is_file(__DIR__.'/config.php') ? "Config: mavjud\n" : "Config: kutilmoqda\n";
         break;
@@ -25,3 +25,4 @@ switch($argv[1]??'check') {
     default:
         fwrite(STDERR,"check | telegram-webhook | secret | password-hash\n"); exit(1);
 }
+

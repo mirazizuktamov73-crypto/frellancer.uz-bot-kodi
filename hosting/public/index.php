@@ -60,7 +60,9 @@ function dashboard(int $p,array $cfg): array {
         'daily_limit'=>(int)($cfg['daily_limit']??2000000),'metrics'=>metrics(),'paused'=>setting('paused')==='1',
         'integrations'=>['OpenAI'=>($cfg['ai_provider']??'openai')==='openai'&&!empty($cfg['openai_key']),
             'Gemini'=>($cfg['ai_provider']??'openai')==='gemini'&&!empty($cfg['gemini_key']),'Telegram'=>!empty($cfg['telegram_token'])&&!empty($cfg['telegram_users']),
-            'GitHub'=>!empty($cfg['github_token'])&&!empty($cfg['github_owner']),'Contra'=>!empty($cfg['contra_oauth_access_token']),
+            'GitHub'=>!empty($cfg['github_token'])&&!empty($cfg['github_owner']),
+            'Contra'=>!empty($cfg['contra_oauth_access_token'])||one("SELECT 1 FROM user_connections WHERE service='contra' LIMIT 1")!==null,
+            'Freelancer.com'=>!empty($cfg['freelancer_oauth_token'])||one("SELECT 1 FROM user_connections WHERE service='freelancer' LIMIT 1")!==null,
             'Runner'=>!empty($cfg['runner_dispatch_token'])&&!empty($cfg['runner_repo'])&&!empty($cfg['runner_key']),
             'Android'=>($cfg['android_enabled']??false)===true,'Deploy'=>!empty($cfg['deploy_repo'])]
     ];
@@ -70,7 +72,7 @@ try {
     $method=$_SERVER['REQUEST_METHOD']??'GET'; $r=$_GET['r']??''; $cfg=config();
     need(is_string($r), 'Yo‘l yaroqsiz.',400);
     if($r==='/healthz'&&$method==='GET') {
-        $ext=PHP_VERSION_ID>=80200&&extension_loaded('curl')&&extension_loaded('pdo_sqlite')&&extension_loaded('zip');
+        $ext=PHP_VERSION_ID>=80200&&extension_loaded('curl')&&extension_loaded('pdo_sqlite')&&extension_loaded('zip')&&extension_loaded('openssl');
         if($ext) db();
         output(['ok'=>$ext,'configured'=>!empty($cfg['admin_password_hash'])],$ext?200:503);
     }
@@ -123,7 +125,7 @@ try {
         }
     } elseif($method==='POST') {
         $b=input();
-        if($r==='/api/projects') output(['id'=>addJob((string)($b['title']??''),(string)($b['description']??''),(string)($b['kind']??''),$actor)],201);
+        if($r==='/api/projects') output(['id'=>addJob((string)($b['title']??''),(string)($b['description']??''),(string)($b['kind']??''),$actor,isset($cfg['telegram_users'][0])?(int)$cfg['telegram_users'][0]:null)],201);
         if(preg_match('~^/api/projects/(\d+)/tasks/(analyze|build)$~D',$r,$m)) output(['task'=>queueProject((int)$m[1],$m[2],$actor)],202);
         if(preg_match('~^/api/projects/(\d+)/approvals$~D',$r,$m)) output(['approval'=>askApproval((int)$m[1],$b,$actor,$cfg)],201);
         if(preg_match('~^/api/approvals/(\d+)$~D',$r,$m)) output(['status'=>decide((int)$m[1],(string)($b['decision']??''),$actor)]);
@@ -135,3 +137,4 @@ try {
     throw new Fault('Manzil topilmadi.',404);
 } catch(Fault $e) { output(['detail'=>$e->getMessage()],$e->status); }
 catch(Throwable $e) { error_log('NUQTA '.get_class($e)); output(['detail'=>'Ichki xizmat xatosi.'],500); }
+
