@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">NUQTA</string>
+    <string name="login_title">NUQTA saytiga kirish</string>
+    <string name="username">Foydalanuvchi nomi</string>
+    <string name="password">Parol</string>
+    <string name="cancel">Bekor qilish</string>
+    <string name="sign_in">Kirish</string>
+</resources>

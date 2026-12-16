@@ -1,0 +1,43 @@
+name: Build NUQTA Android APK
+
+on:
+  push:
+    paths:
+      - 'android-app/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+
+      - name: Build installable debug APK
+        run: |
+          gradle --no-daemon --stacktrace -p android-app assembleDebug
+          cp android-app/app/build/outputs/apk/debug/app-debug.apk nuqta.apk
+
+      - name: Save APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuqta-android-apk
+          path: nuqta.apk
+          if-no-files-found: error
+          retention-days: 30
