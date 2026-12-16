@@ -34,12 +34,13 @@ function botCommand(array $cfg,string $cmd,string $arg,string $actor,int $user):
     $id=(int)$arg; $help="NUQTA\n/admin — boshqaruv paneli\n/jobs · /projects · /new web | Sarlavha | Tavsif\n/analyze 1 · /status 1 · /response 1 uz · /build 1\n/approve · /approve 1 · /reject 1 · /complete 1\n/request 1 proposal uz · /request 1 github main\n/request 1 contract tafsilot · /request 1 payment tafsilot · /request 1 delivery tafsilot\n/files 1 · /deploy 1\n/income 1000 Izoh · /expenses 500 Izoh · /server · /errors · /stop · /resume";
     switch($cmd) {
         case '/start':
-            if(setting('paused')==='1') control(false,$actor);
+            // /start only subscribes this user to notices. It must never undo an
+            // emergency /stop; resuming stays an explicit /resume.
             tx(function() use($user) {
                 if(setting("notice:$user")===null)
                     settingput("notice:$user",(string)one('SELECT coalesce(max(id),0) AS n FROM notices')['n']);
             });
-            return $help;
+            return setting('paused')==='1' ? "NUQTA hozir to‘xtatilgan. Qayta yoqish uchun /resume yuboring.\n\n".$help : $help;
         case '/help': return $help;
         case '/admin':
             $panel=telegramAdminPanel($cfg);
@@ -129,16 +130,22 @@ function notify(array $cfg): void {
     foreach($cfg['telegram_users']??[] as $user) {
         $key="notice:$user"; $last=setting($key);
         if($last===null) continue;
-        foreach(rows('SELECT id,message,archive,digest FROM notices WHERE id>? ORDER BY id LIMIT 4',[(int)$last]) as $n) {
-            $message=preg_replace_callback('/^(#[0-9]+) · ([a-z]+) · ([a-z]+)\n/u',
-                fn($m)=>$m[1].' · '.telegramLabel($m[2]).' · '.telegramLabel($m[3])."\n",$n['message']);
-            sendText($cfg,(int)$user,$message??$n['message']);
-            if($n['archive']) {
-                try { sendZip($cfg,(int)$user,$n['archive'],$n['digest']); }
-                catch(Fault $e) { sendText($cfg,(int)$user,'ZIP avtomatik yuborilmadi. /files orqali qayta urining.'); }
-            }
-            settingput($key,(string)$n['id']);
+        // One user's Telegram error must not block the others; their unsent
+        // notices stay queued and are retried on the next cron run.
+        try { notifyUser($cfg,(int)$user,$key,(int)$last); }
+        catch(Throwable $e) { audit('telegram','notify_failed',null,'user '.(int)$user.': '.($e instanceof Fault?$e->getMessage():get_class($e))); }
+    }
+}
+function notifyUser(array $cfg,int $user,string $key,int $last): void {
+    foreach(rows('SELECT id,message,archive,digest FROM notices WHERE id>? ORDER BY id LIMIT 20',[$last]) as $n) {
+        $message=preg_replace_callback('/^(#[0-9]+) · ([a-z]+) · ([a-z]+)\n/u',
+            fn($m)=>$m[1].' · '.telegramLabel($m[2]).' · '.telegramLabel($m[3])."\n",$n['message']);
+        sendText($cfg,$user,$message??$n['message']);
+        if($n['archive']) {
+            try { sendZip($cfg,$user,$n['archive'],$n['digest']); }
+            catch(Fault $e) { sendText($cfg,$user,'ZIP avtomatik yuborilmadi. /files orqali qayta urining.'); }
         }
+        settingput($key,(string)$n['id']);
     }
 }
 function online(): bool { return time()-(int)setting('heartbeat')<600; }

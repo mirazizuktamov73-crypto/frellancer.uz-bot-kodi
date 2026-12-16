@@ -181,3 +181,18 @@ function finish(array $t,string $status,string $detail,?string $archive=null,?st
 function checkTask(int $id,string $status): array {
     enabled(); $t=one('SELECT * FROM tasks WHERE id=? AND status=?',[$id,$status]); need($t!==null,'Vazifa ushbu holatda emas.',409); return $t;
 }
+// Basic-auth brute-force guard: at most 10 wrong passwords per client IP in
+// 15 minutes. Requests without credentials (the browser's first probe) do
+// not count. State lives in the settings table, so no schema change.
+function loginKey(): string { return 'login_fail:'.hash('sha256',(string)($_SERVER['REMOTE_ADDR']??'')); }
+function loginBlocked(): bool {
+    $row=setting(loginKey()); if($row===null||$row==='') return false;
+    [$count,$since]=array_map('intval',explode(':',$row,2)+[1=>'0']);
+    return $count>=10 && $since>time()-900;
+}
+function loginFailed(): void {
+    $row=setting(loginKey()); [$count,$since]=$row?array_map('intval',explode(':',$row,2)+[1=>'0']):[0,0];
+    if($since<=time()-900) { $count=0; $since=time(); }
+    settingput(loginKey(),($count+1).':'.$since);
+}
+function loginOk(): void { if(setting(loginKey())!==null) run('DELETE FROM settings WHERE key=?',[loginKey()]); }

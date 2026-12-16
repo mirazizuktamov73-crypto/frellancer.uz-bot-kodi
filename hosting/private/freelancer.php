@@ -13,7 +13,7 @@ function freelancerProject(array $project): ?array {
     $body=$project['description']??'';
     $body=is_string($body)&&trim($body)!==''?trim($body):$preview;
     $text="$title\n$body";
-    $telegram=preg_match('~\b(?:telegram|телеграм)\W{0,5}(?:bot|бот|mini\W*app|мини\W*приложен)|(?:bot|бот|mini\W*app)\W{0,20}(?:for\W+)?(?:telegram|телеграм)\b~iu',$text)===1;
+    $telegram=preg_match('~\b(?:telegram|телеграм)\W{0,5}(?:bot|бот|mini\W*app|мини\W*приложен)|(?:bot|бот|mini\W*app)\W{0,20}(?:(?:for|in|on|via|для|в)\W+)?(?:telegram|телеграм)\b~iu',$text)===1;
     $web=preg_match('~\b(?:website|web\W+(?:site|design|development|app(?:lication)?)|landing\W+page|e\W?commerce\W+(?:site|store)|online\W+store|wordpress|woocommerce|shopify|веб\W?сайт|лендинг|интернет\W?магазин)\b~iu',$text)===1;
     if (!$telegram && !$web) return null;
 
@@ -98,6 +98,15 @@ function pollFreelancer(array $cfg): void {
         importFreelancerProjects($projects);
         settingput('freelancer.last_success',(string)$now);
     } catch (Throwable $error) {
-        audit('freelancer.com','job_feed_failed',null,$error instanceof Fault?$error->getMessage():get_class($error));
+        // Log a repeated failure (e.g. an expired token) at most once an hour
+        // instead of every minute, so the audit journal stays readable.
+        $detail=$error instanceof Fault?$error->getMessage():get_class($error);
+        if (setting('freelancer.last_error')!==$detail || (int)setting('freelancer.last_error_at')<$now-3600) {
+            audit('freelancer.com','job_feed_failed',null,$detail);
+            settingput('freelancer.last_error',$detail);
+            settingput('freelancer.last_error_at',(string)$now);
+        }
+        return;
     }
+    settingput('freelancer.last_error','');
 }

@@ -17,13 +17,13 @@ Bu paketda panel, foydalanuvchi tasdig‘i, SQLite, OpenAI javoblari, Telegram w
 
 Freelancer.com OAuth access tokenini hostdagi yopiq `private/config.php` faylida `freelancer_oauth_token` qiymatiga kiriting. Sozlama bo‘sh bo‘lsa e’lonlar so‘ralmaydi. Mavjud cron `private/worker.php` ni ishga tushirganda, worker rasmiy API orqali sayt, WordPress, Telegram bot va Telegram Mini App bo‘yicha faol e’lonlarni har daqiqada tekshiradi. Birinchi tekshiruv oxirgi bir soatni qamrab oladi. Har bir qidiruv so‘zi uchun eng yangi 25 ta natija olinadi. API `429` va `Retry-After` qaytarsa, worker qayta tekshirishni shu muddatga kechiktiradi. Topilgan e’lonlar `/jobs` ro‘yxatiga tushadi va Telegram bildirishi e’lon havolasini hamda API bergan budjetni ko‘rsatadi. Bildirishnomani olish uchun botda `/start` ishlatilgan bo‘lishi kerak. [Freelancer.com API](https://developers.freelancer.com/)
 
-Cron jurnalida `job_feed_failed` hodisasini yoki `freelancer.last_success` sozlamasini tekshirish mumkin.
+Cron jurnalida `job_feed_failed` hodisasini yoki `freelancer.last_success` sozlamasini tekshirish mumkin. Bir xil xato (masalan, muddati o‘tgan token) jurnalga soatiga bir martadan ko‘p yozilmaydi; oxirgi xato `freelancer.last_error` sozlamasida turadi.
+
+Telegram’da `/start` faqat bildirishnomalarga obuna qiladi. Favqulodda `/stop` dan keyin tizimni faqat `/resume` qayta yoqadi. Har cron ishga tushishida har bir foydalanuvchiga 20 tagacha xabar yuboriladi. Bir foydalanuvchiga yuborishdagi xato boshqalarini to‘xtatmaydi.
+
+Panel va `connections.php` ga bitta IP’dan 15 daqiqada 10 marta noto‘g‘ri parol kiritilsa, kirish 15 daqiqaga bloklanadi.
 
 Freelancer.com’dan yangi import qilingan va USD budjet minimumi $20 dan yuqori bo‘lgan e’lonlar avtomatik tahlil navbatiga qo‘yiladi. Boshqa valyutalarni bot kursga aylantirmaydi. AI tahlili kunlik xarajat limitiga bo‘ysunadi. Taklif yuborish, Freelancer shartnomasini qabul qilish va buildni boshlash uchun operator tasdig‘i saqlanadi; bot budjetning o‘zidan ish yutib olinganini bilolmaydi.
-
-## Contra ish e’lonlari
-
-`connections.php` sahifasida **Contra akkauntini ulash** tugmasini bosing va Contra OAuth ruxsat oynasini o‘zingiz tasdiqlang. NUQTA Contra MCP rasmiy HTTPS endpointidan `list_job_feed` orqali ko‘rinadigan ishlarni har daqiqada o‘qiydi. Faqat veb-sayt yoki Telegram botga mos e’lonlar loyiha sifatida saqlanadi va Telegram’ga yuboriladi. USD budjet minimumi $20 dan yuqori bo‘lgan yangilari avtomatik tahlil qilinadi; ariza tayyorlash yoki yuborish bu pollerda yo‘q. OAuth tokenlar faqat private `config.php` da saqlanadi va uzish tugmasi orqali tozalanadi. Contra bepul rejasi faqat moslashtirilgan ishlar hamda oz sonli ochiq e’lonlarni ko‘rsatishi mumkin.
 
 ## GitHub Actions runner
 
