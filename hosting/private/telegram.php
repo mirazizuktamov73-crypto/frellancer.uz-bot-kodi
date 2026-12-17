@@ -19,7 +19,7 @@ function bot(array $cfg,array $update): void {
     if(!str_starts_with($str,'/')) return;
     [$first]=array_pad(preg_split('/\s+/',trim($str),2),1,''); $first=explode('@',$first,2)[0];
     $registered=one('SELECT active FROM telegram_users WHERE id=?',[$user]);
-    if(!$registered&&$first!=='/start') { sendText($cfg,$user,'Botdan foydalanish uchun avval /start yuboring.'); return; }
+    if(!$registered&&$first!=='/start') { safeSend($cfg,$user,'Botdan foydalanish uchun avval /start yuboring.'); return; }
     $updateId=$update['update_id']??null; if(!is_int($updateId)) return;
     $accept=tx(function() use($updateId) {
         run("DELETE FROM telegram_updates WHERE created<datetime('now','-2 days')");
@@ -28,10 +28,10 @@ function bot(array $cfg,array $update): void {
     if(!$accept) return;
     [$head,$args]=array_pad(preg_split('/\s+/',trim($str),2),2,''); $cmd=explode('@',$head,2)[0];
     $actor='telegram:'.$user;
-    try {
-        $msg=botCommand($cfg,$cmd,$args,$actor,$user);
-        if($msg!==null) sendText($cfg,$user,$msg);
-    } catch(Fault $e) { sendText($cfg,$user,$e->getMessage()); }
+    try { $msg=botCommand($cfg,$cmd,$args,$actor,$user); }
+    catch(Fault $e) { $msg=$e->getMessage(); }
+    catch(Throwable $e) { error_log('NUQTA bot '.get_class($e)); $msg='Ichki xato yuz berdi. Birozdan keyin qayta urinib ko‘ring.'; }
+    if($msg!==null) safeSend($cfg,$user,$msg);
 }
 function botCommand(array $cfg,string $cmd,string $arg,string $actor,int $user): ?string {
     $id=(int)$arg; $admin=telegramAdmin($cfg,$user);
@@ -159,15 +159,26 @@ function notify(array $cfg): void {
         $user=(int)$registered['id'];
         $key="notice:$user"; $last=setting($key);
         if($last===null) continue;
-        foreach(rows('SELECT id,message,archive,digest FROM notices WHERE id>? AND (recipient IS NULL OR recipient=?) ORDER BY id LIMIT 4',[(int)$last,$user]) as $n) {
-            $message=preg_replace_callback('/^(#[0-9]+) · ([a-z]+) · ([a-z]+)\n/u',
-                fn($m)=>$m[1].' · '.telegramLabel($m[2]).' · '.telegramLabel($m[3])."\n",$n['message']);
-            sendText($cfg,(int)$user,$message??$n['message']);
-            if($n['archive']) {
-                try { sendZip($cfg,(int)$user,$n['archive'],$n['digest']); }
-                catch(Fault $e) { sendText($cfg,(int)$user,'ZIP avtomatik yuborilmadi. /files orqali qayta urining.'); }
+        // One user's failure must not stop notices for everyone else or abort the cron run.
+        try {
+            foreach(rows('SELECT id,message,archive,digest FROM notices WHERE id>? AND (recipient IS NULL OR recipient=?) ORDER BY id LIMIT 4',[(int)$last,$user]) as $n) {
+                $message=preg_replace_callback('/^(#[0-9]+) · ([a-z]+) · ([a-z]+)\n/u',
+                    fn($m)=>$m[1].' · '.telegramLabel($m[2]).' · '.telegramLabel($m[3])."\n",$n['message']);
+                try { sendText($cfg,$user,$message??$n['message']); }
+                catch(TelegramFault $e) {
+                    if($e->telegramCode===403) { telegramUserGone($user,$e); continue 2; }
+                    if($e->telegramCode!==400) throw $e;
+                    audit('worker','notice_skipped',null,"$user #{$n['id']}: ".$e->getMessage());
+                    settingput($key,(string)$n['id']); continue;
+                }
+                if($n['archive']) {
+                    try { sendZip($cfg,$user,$n['archive'],$n['digest']); }
+                    catch(Fault $e) { safeSend($cfg,$user,'ZIP avtomatik yuborilmadi. /files orqali qayta urining.'); }
+                }
+                settingput($key,(string)$n['id']);
             }
-            settingput($key,(string)$n['id']);
+        } catch(Fault $e) {
+            audit('worker','notify_failed',null,"$user: ".$e->getMessage());
         }
     }
 }

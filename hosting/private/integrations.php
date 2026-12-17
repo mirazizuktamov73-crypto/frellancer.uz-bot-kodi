@@ -30,12 +30,31 @@ function gh(array $cfg,string $method,string $endpoint,?array $body=null,bool $m
     return $response===''?[]:dec($response);
 }
 function validRepo(string $repo): bool { return (bool)preg_match('/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/D',$repo); }
+class TelegramFault extends Fault {
+    public function __construct(string $message, public int $telegramCode) { parent::__construct($message,502); }
+}
 function tg(array $cfg,string $action,array $body): mixed {
     need(!empty($cfg['telegram_token']),'Telegram token sozlanmagan.');
     $headers=[];
     if($action!=='sendDocument') { $headers[]='Content-Type: application/json'; $body=enc($body); }
-    [$code,$raw]=http('POST','https://api.telegram.org/bot'.$cfg['telegram_token'].'/'.$action,$headers,$body);
-    $x=dec($raw); need($code>=200&&$code<300&&!empty($x['ok']),"Telegram HTTP $code",502); return $x['result'];
+    $transport=$GLOBALS['nuqta_telegram_transport']??null;
+    [$code,$raw]=is_callable($transport) ? $transport($action,$body)
+        : http('POST','https://api.telegram.org/bot'.$cfg['telegram_token'].'/'.$action,$headers,$body);
+    try { $x=dec((string)$raw); } catch(JsonException $e) { $x=null; }
+    if(!($code>=200&&$code<300&&is_array($x)&&!empty($x['ok']))) throw new TelegramFault("Telegram HTTP $code",(int)$code);
+    return $x['result'];
+}
+// Never lets a Telegram delivery failure escape: the webhook must still answer 200,
+// otherwise Telegram keeps re-sending the same update and the bot looks frozen.
+function safeSend(array $cfg,int $user,string $text): void {
+    try { sendText($cfg,$user,$text); }
+    catch(TelegramFault $e) { if($e->telegramCode===403) telegramUserGone($user,$e); else error_log('NUQTA telegram send '.$e->getMessage()); }
+    catch(Fault $e) { error_log('NUQTA telegram send '.$e->getMessage()); }
+}
+// 403 means the user blocked the bot or deleted the account. /start re-activates them.
+function telegramUserGone(int $user,TelegramFault $e): void {
+    run('UPDATE telegram_users SET active=0 WHERE id=?',[$user]);
+    audit('worker','telegram_user_inactive',null,"$user: ".$e->getMessage());
 }
 function sendText(array $cfg,int $user,string $text): void {
     $characters=preg_split('//u',$text,-1,PREG_SPLIT_NO_EMPTY);
