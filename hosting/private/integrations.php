@@ -66,7 +66,9 @@ function sendZip(array $cfg,int $user,string $archive,string $digest): void {
     tg($cfg,'sendDocument',['chat_id'=>$user,'document'=>new CURLFile($path,'application/zip',$archive)]);
 }
 function ai(array $cfg,string $kind,string $prompt,array $context,int $max): array {
-    if(($cfg['ai_provider']??'openai')==='gemini') return gemini($cfg,$kind,$prompt,$context,$max);
+    $provider=$cfg['ai_provider']??'openai';
+    if($provider==='claude') return claude($cfg,$kind,$prompt,$context,$max);
+    if($provider==='gemini') return gemini($cfg,$kind,$prompt,$context,$max);
     $model=($kind==='Analysis')?($cfg['analysis_model']??'gpt-4o-mini'):($cfg['codex_model']??'gpt-5.3-codex');
     need(!empty($cfg['openai_key']) && isset(RATES[$model]),'OpenAI kaliti yoki model tarifi sozlanmagan.');
     [$rin,$rout]=RATES[$model]; $schema=dec(file_get_contents(__DIR__."/$kind.json"));
@@ -91,6 +93,50 @@ function ai(array $cfg,string $kind,string $prompt,array $context,int $max): arr
     $text='';
     foreach($a['output']??[] as $node) foreach($node['content']??[] as $part) if(($part['type']??'')==='output_text') $text.=$part['text'];
     need($text!=='','OpenAI javobi rad etildi yoki bo‘sh.');
+    return dec($text);
+}
+function claude(array $cfg,string $kind,string $prompt,array $context,int $max): array {
+    $key=$cfg['claude_key']??'';
+    need($key!=='','Claude API kaliti sozlanmagan.');
+    $model=$cfg['claude_model']??'claude-opus-5-5';
+    need(isset(RATES[$model]),'Claude modeli uchun tarif core.php faylida yo‘q.');
+    [$rin,$rout]=RATES[$model]; $schema=dec(file_get_contents(__DIR__."/$kind.json"));
+    // Adaptive thinking shares max_tokens with the answer, so leave headroom above the answer budget.
+    $limit=$max+8000;
+    $payload=enc([
+        'model'=>$model,'max_tokens'=>$limit,'system'=>$prompt,
+        'messages'=>[['role'=>'user','content'=>enc($context)]],
+        'thinking'=>['type'=>'adaptive'],
+        'output_config'=>['effort'=>$kind==='Analysis'?'low':'medium','format'=>['type'=>'json_schema','schema'=>$schema]],
+        'fallbacks'=>'default',
+    ]);
+    need(strlen($payload)<105000,'AI so‘rovi juda katta.');
+    $reserve=(int)ceil((strlen($payload)+4096)*$rin+$limit*$rout);
+    $id=tx(function() use($model,$cfg,$reserve) {
+        enabled(); $day=today(); $spent=(int)one('SELECT coalesce(sum(micro_usd),0) AS money FROM ai_usage WHERE day=?',[$day])['money'];
+        need($spent+$reserve<=(int)($cfg['daily_limit']??2000000),'Kunlik AI xarajat limiti yetarli emas.');
+        run('INSERT INTO ai_usage(day,model,micro_usd) VALUES(?,?,?)',[$day,$model,$reserve]); return (int)db()->lastInsertId();
+    });
+    [$code,$raw]=http('POST','https://api.anthropic.com/v1/messages',['Content-Type: application/json','x-api-key: '.$key,
+        'anthropic-version: 2026-10-21','anthropic-beta: server-side-fallback-2026-07-01'],$payload,300);
+    if($code<200||$code>=300) {
+        $type=json_decode($raw,true)['error']['type']??'';
+        $detail=is_string($type)&&preg_match('/^[a-z_]{3,40}$/D',$type)?" ($type)":'';
+        throw new Fault("Claude HTTP $code$detail. Xarajat zaxirasi saqlandi.",502);
+    }
+    $a=dec($raw);
+    if(isset($a['usage']['input_tokens'],$a['usage']['output_tokens'])) {
+        $in=(int)$a['usage']['input_tokens']+(int)($a['usage']['cache_creation_input_tokens']??0)+(int)($a['usage']['cache_read_input_tokens']??0);
+        $out=(int)$a['usage']['output_tokens'];
+        run("UPDATE ai_usage SET status='settled',model=?,micro_usd=?,input_tokens=?,output_tokens=? WHERE id=?",
+            [(string)($a['model']??$model),(int)ceil($in*$rin+$out*$rout),$in,$out,$id]);
+    }
+    $stop=$a['stop_reason']??'';
+    need($stop!=='refusal','Claude so‘rovni rad etdi.');
+    need($stop==='end_turn','Claude javobi yakunlanmadi ('.preg_replace('/[^a-z_]/','',(string)$stop).').');
+    $text='';
+    foreach($a['content']??[] as $block) if(($block['type']??'')==='text') $text.=$block['text']??'';
+    need($text!=='','Claude javobi bo‘sh.');
     return dec($text);
 }
 function gemini(array $cfg,string $kind,string $prompt,array $context,int $max): array {

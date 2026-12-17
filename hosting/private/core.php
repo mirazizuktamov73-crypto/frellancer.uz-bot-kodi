@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 const KINDS = ['web','telegram','python','javascript','api','database','android'];
 const MANUAL = ['proposal','contract','payment','delivery'];
-const RATES = ['gpt-4o-mini'=>[0.15,0.60], 'gpt-5.4'=>[2.50,15], 'gpt-5.4-mini'=>[0.75,4.50], 'gpt-5.3-codex'=>[1.75,14]];
+const RATES = ['gpt-4o-mini'=>[0.15,0.60], 'gpt-5.4'=>[2.50,15], 'gpt-5.4-mini'=>[0.75,4.50], 'gpt-5.3-codex'=>[1.75,14],
+    'claude-opus-5-5'=>[4,20], 'claude-sonnet-5-5'=>[2,10], 'claude-haiku-5-5'=>[0.10,0.50]];
 const ZIP_MAX = 38 * 1024 * 1024;
 
 class Fault extends RuntimeException {
@@ -151,7 +152,7 @@ function queueProject(int $id,string $action,string $actor,?int $owner=null,arra
         $payload=[];
         if($action==='build'&&$p['state']==='approved') {
             $last=one("SELECT status,detail,payload FROM tasks WHERE project=? AND action='build' ORDER BY id DESC LIMIT 1",[$id]);
-            if(($last['status']??null)==='failed'&&preg_match('/HTTPS ulanishida xato|^Gemini:.*HTTP 5[0-9]{2}/u',$last['detail'])) {
+            if(($last['status']??null)==='failed'&&preg_match('/HTTPS ulanishida xato|^Gemini:.*HTTP 5[0-9]{2}|^Claude HTTP (?:429|5[0-9]{2})/u',$last['detail'])) {
                 $previous=dec($last['payload']);
                 if(isset($previous['previous'],$previous['log'],$previous['attempt'])) $payload=$previous;
             }

@@ -7,6 +7,8 @@ return [
     'openai_key' => '',
     'ai_provider' => 'openai',
     'gemini_key' => '',
+    'claude_key' => '',
+    'claude_model' => 'claude-opus-5-5',
     'analysis_model' => 'gpt-4o-mini',
     'codex_model' => 'gpt-5.3-codex',
     'daily_limit' => 2000000,
