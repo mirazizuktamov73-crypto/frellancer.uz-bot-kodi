@@ -144,6 +144,15 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
                 $cfg['ai_provider']='gemini';
                 writeConfig($private,$cfg);
                 $status='Gemini kaliti qabul qilindi. Tahlil va kod yaratish Gemini orqali ishga tushadi.';
+            } elseif($service==='claude') {
+                need((bool)preg_match('/^sk-ant-[A-Za-z0-9_-]{20,400}$/D',$token),'Claude API kaliti formati yaroqsiz.');
+                $model=$cfg['claude_model']??'claude-opus-5-5';
+                [$code]=http('GET','https://api.anthropic.com/v1/models/'.rawurlencode($model),['x-api-key: '.$token,'anthropic-version: 2026-10-21'],null,20);
+                need($code===200,"Claude model tekshiruvi HTTP $code.",502);
+                $cfg['claude_key']=$token;
+                $cfg['ai_provider']='claude';
+                writeConfig($private,$cfg);
+                $status='Claude kaliti qabul qilindi. Tahlil, javob loyihalari va kod yaratish endi Claude orqali ishlaydi.';
             } elseif($service==='freelancer') {
                 need((bool)preg_match('~^[A-Za-z0-9._+/:=\x7e-]{24,410}$~D',$token),'Freelancer.com tokeni formati yaroqsiz.');
                 $endpoint='https://www.freelancer.com/api/projects/0.1/projects/active/?query=website&limit=1';
@@ -183,11 +192,12 @@ form,label{display:grid;gap:8px}form{margin:16px 0 26px;gap:10px}input,button{fo
 <form method="post" action="./connections.php"><input type="hidden" name="service" value="contra_connect"><button>Contra akkauntini ulash</button></form>
 <?php endif; ?>
 <small>Bepul akkauntda Contra sizga mos ishlar va oz sonli ochiq e’lonlarni ko‘rsatishi mumkin.</small>
-<?php foreach(['freelancer'=>'Freelancer.com OAuth tokeni','telegram'=>'BotFather’dan yangi Telegram tokeni','github'=>'GitHub Actions uchun fine-grained token','openai'=>'OpenAI API kaliti','gemini'=>'Gemini API kaliti (Free Tier)'] as $service=>$label): ?>
+<?php foreach(['freelancer'=>'Freelancer.com OAuth tokeni','telegram'=>'BotFather’dan yangi Telegram tokeni','github'=>'GitHub Actions uchun fine-grained token','openai'=>'OpenAI API kaliti','gemini'=>'Gemini API kaliti (Free Tier)','claude'=>'Claude API kaliti (Anthropic Console)'] as $service=>$label): ?>
 <form method="post" action="./connections.php">
 <input type="hidden" name="service" value="<?=h($service)?>">
 <label><?=h($label)?><input type="password" name="token" required maxlength="410" autocomplete="off" spellcheck="false"></label>
 <?php if($service==='gemini'): ?><small>Hisob-kitob yoqilmagan Google AI Studio loyihasining kalitidan foydalaning. Maxfiy ma’lumotlarni bepul tarif orqali yubormang.</small><?php endif; ?>
+<?php if($service==='claude'): ?><small>Kalitni platform.claude.com → API Keys bo‘limida yarating. Hisobda to‘lov (kredit) yoqilgan bo‘lishi kerak.</small><?php endif; ?>
 <button>Ulash va tekshirish</button>
 </form>
 <?php endforeach; ?>

@@ -136,7 +136,7 @@ function telegramAdminPanel(array $cfg): array {
     $running=one("SELECT COUNT(*) AS total FROM tasks WHERE status IN ('queued','running','dispatching','waiting')")['total'];
     $ledger=array_column(rows('SELECT direction,SUM(amount) AS total FROM ledger GROUP BY direction'),'total','direction');
     $state=setting('paused')==='1'?'to‘xtatilgan':(online()?'ishlamoqda':'ishchi jarayon kutilmoqda');
-    $provider=($cfg['ai_provider']??'openai')==='gemini'?'Gemini':'OpenAI';
+    $provider=['gemini'=>'Gemini','claude'=>'Claude'][$cfg['ai_provider']??'openai']??'OpenAI';
     $text="NUQTA · Boshqaruv paneli\nTizim: $state\nSun’iy intellekt: $provider\nFaol loyihalar: ".($build['total']-$build['done'])."\nYakunlangan: {$build['done']}\nFaol vazifalar: $running\nKutilayotgan tasdiqlar: $approvals\nDaromad: ".($ledger['income']??0)." so‘m\nXarajat: ".($ledger['expense']??0).' so‘m';
     if(!empty($cfg['origin'])) $text.="\n\nVeb panel: {$cfg['origin']}";
     return ['text'=>$text,'link_preview_options'=>['is_disabled'=>true],'reply_markup'=>[
